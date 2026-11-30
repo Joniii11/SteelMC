@@ -833,6 +833,16 @@ pub mod api {
                 .map(host::entity_info)
                 .into()
         }
+        /// Entity that delivered the damage, such as the arrow fired by the attacker.
+        #[must_use]
+        pub fn direct_entity(&self) -> StableOption<EntityInfo> {
+            self.host()
+                .event
+                .direct_entity
+                .as_ref()
+                .map(host::entity_info)
+                .into()
+        }
         /// Damage type key, such as `minecraft:fall`.
         #[must_use]
         pub fn cause(&self) -> ApiString {

@@ -716,6 +716,9 @@ pub trait LivingEntity: Entity {
             attacker: source
                 .causing_entity()
                 .map(|entity| EntityInfo::of(entity.as_ref())),
+            direct_entity: source
+                .direct_entity()
+                .map(|entity| EntityInfo::of(entity.as_ref())),
             cause: source.damage_type.key.clone(),
             amount,
             cancelled: false,

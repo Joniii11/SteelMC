@@ -48,6 +48,8 @@ pub struct EntityDamageEvent {
     pub victim: EntityInfo,
     /// Entity responsible, such as a projectile's shooter.
     pub attacker: Option<EntityInfo>,
+    /// Immediate damage source, such as the projectile or primed TNT.
+    pub direct_entity: Option<EntityInfo>,
     /// Damage type key.
     pub cause: Identifier,
     /// Damage amount.
