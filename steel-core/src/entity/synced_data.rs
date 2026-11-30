@@ -98,6 +98,12 @@ pub trait EntitySyncedData: Send + Sync {
 
 /// Thread-safe access to synchronized data declared by vanilla `LivingEntity`.
 pub trait LivingEntitySyncedData: EntitySyncedData {
+    /// Number of arrows visibly lodged in the entity.
+    fn arrow_count(&self) -> i32;
+
+    /// Updates the arrow count sent to tracking clients.
+    fn set_arrow_count(&self, count: i32);
+
     /// Sets synchronized vanilla sleeping position.
     fn set_sleeping_pos(&self, sleeping_pos: BlockPos);
 
@@ -109,6 +115,14 @@ impl<T> LivingEntitySyncedData for SyncMutex<T>
 where
     T: VanillaLivingEntityData + Send + Sync,
 {
+    fn arrow_count(&self) -> i32 {
+        *self.lock().living_entity().arrow_count.get()
+    }
+
+    fn set_arrow_count(&self, count: i32) {
+        self.lock().living_entity_mut().arrow_count.set(count);
+    }
+
     fn set_sleeping_pos(&self, sleeping_pos: BlockPos) {
         self.lock()
             .living_entity_mut()

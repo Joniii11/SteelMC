@@ -1,4 +1,5 @@
 mod item_in_use;
+mod projectiles;
 
 use std::sync::Arc;
 
@@ -22,6 +23,9 @@ use crate::world::World;
 
 mod selection;
 
+pub(crate) use projectiles::{
+    get_piercing_count, process_ammo_use, process_projectile_count, process_projectile_spread,
+};
 pub(crate) use selection::{EnchantmentInstance, get_enchantment_cost, select_enchantment};
 
 #[derive(Debug, Clone, Copy)]

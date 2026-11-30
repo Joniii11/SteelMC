@@ -174,17 +174,18 @@ impl Projectile for WindChargeEntity {
         self.wind_charge_can_hit_entity(entity)
     }
 
-    fn deflect(
+    fn deflect_with_power(
         &self,
         deflection: ProjectileDeflection,
         deflecting_entity: Option<&dyn Entity>,
         new_owner: Option<EntityReference>,
         by_attack: bool,
+        power: DVec3,
     ) -> bool {
         if *self.no_deflect_ticks.lock() > 0 {
             return false;
         }
-        self.base_deflect(deflection, deflecting_entity, new_owner, by_attack)
+        self.base_deflect(deflection, deflecting_entity, new_owner, by_attack, power)
     }
 
     fn on_deflection(&self, by_attack: bool) {

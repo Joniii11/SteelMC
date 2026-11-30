@@ -10,6 +10,7 @@
 //!
 //! The block + entity move-vector raycast mirrors `ProjectileUtil`.
 
+pub(crate) mod arrow;
 mod fireball;
 mod hurting;
 mod throwable;
@@ -56,6 +57,7 @@ use super::{
     BUBBLE_COLUMN_INSIDE_UP_ACCELERATION,
 };
 
+pub use arrow::{AbstractArrow, AbstractArrowBase, ArrowPickup};
 pub use fireball::Fireball;
 pub use hurting::{AbstractHurtingProjectile, HurtingProjectileBase, INITIAL_ACCELERATION_POWER};
 pub use throwable::ThrowableProjectile;
@@ -126,12 +128,17 @@ pub enum ProjectileDeflection {
 }
 
 impl ProjectileDeflection {
-    fn apply(self, projectile: &dyn Projectile, deflecting_entity: Option<&dyn Entity>) {
+    fn apply(
+        self,
+        projectile: &dyn Projectile,
+        deflecting_entity: Option<&dyn Entity>,
+        power: DVec3,
+    ) {
         match self {
             Self::None => {}
             Self::Reverse => {
                 let rotation = rand::random_range(170.0..190.0);
-                projectile.set_velocity(projectile.velocity() * -0.5);
+                projectile.set_velocity(projectile.velocity() * (-0.5 * power));
                 let (yaw, pitch) = projectile.rotation();
                 projectile.set_rotation((yaw + rotation, pitch));
                 let (old_yaw, old_pitch) = projectile.base().old_rotation();
@@ -144,7 +151,7 @@ impl ProjectileDeflection {
                 let Some(entity) = deflecting_entity else {
                     return;
                 };
-                projectile.set_velocity(entity.look_angle());
+                projectile.set_velocity(entity.look_angle() * power);
                 projectile.mark_velocity_sync();
             }
             Self::MomentumDeflect => {
@@ -158,7 +165,7 @@ impl ProjectileDeflection {
                 } else {
                     movement / length
                 };
-                projectile.set_velocity(normalized);
+                projectile.set_velocity(normalized * power);
                 projectile.mark_velocity_sync();
             }
         }
@@ -262,6 +269,11 @@ pub trait Projectile: Entity + ProjectileEventSource {
 
     /// Sets the owning entity and caches its live reference.
     fn set_owner_entity(&self, owner: Option<&SharedEntity>) {
+        self.set_base_owner_entity(owner);
+    }
+
+    /// Assigns the owner before projectile-specific handling.
+    fn set_base_owner_entity(&self, owner: Option<&SharedEntity>) {
         self.projectile_base().state.lock().owner = owner.map(EntityReference::from_entity);
     }
 
@@ -435,6 +447,11 @@ pub trait Projectile: Entity + ProjectileEventSource {
     /// Sets this projectile's velocity and facing rotation toward `direction`
     /// at `power`, with random spread scaled by `uncertainty`.
     fn shoot(&self, direction: DVec3, power: f32, uncertainty: f32) {
+        self.base_shoot(direction, power, uncertainty);
+    }
+
+    /// Initializes flight velocity and rotation for projectile subclasses.
+    fn base_shoot(&self, direction: DVec3, power: f32, uncertainty: f32) {
         let movement = self.get_movement_to_shoot(direction, power, uncertainty);
         self.set_velocity(movement);
         self.mark_velocity_sync();
@@ -502,7 +519,25 @@ pub trait Projectile: Entity + ProjectileEventSource {
         new_owner: Option<EntityReference>,
         by_attack: bool,
     ) -> bool {
-        self.base_deflect(deflection, deflecting_entity, new_owner, by_attack)
+        self.deflect_with_power(
+            deflection,
+            deflecting_entity,
+            new_owner,
+            by_attack,
+            DVec3::ONE,
+        )
+    }
+
+    /// Deflects the projectile with a per-axis velocity multiplier.
+    fn deflect_with_power(
+        &self,
+        deflection: ProjectileDeflection,
+        deflecting_entity: Option<&dyn Entity>,
+        new_owner: Option<EntityReference>,
+        by_attack: bool,
+        power: DVec3,
+    ) -> bool {
+        self.base_deflect(deflection, deflecting_entity, new_owner, by_attack, power)
     }
 
     /// Base deflection, for overrides of [`Projectile::deflect`].
@@ -512,8 +547,9 @@ pub trait Projectile: Entity + ProjectileEventSource {
         deflecting_entity: Option<&dyn Entity>,
         new_owner: Option<EntityReference>,
         by_attack: bool,
+        power: DVec3,
     ) -> bool {
-        deflection.apply(self.as_projectile_event_source(), deflecting_entity);
+        deflection.apply(self.as_projectile_event_source(), deflecting_entity, power);
         self.projectile_base().state.lock().owner = new_owner;
         self.on_deflection(by_attack);
         true
@@ -598,8 +634,7 @@ pub trait Projectile: Entity + ProjectileEventSource {
         {
             let deflection = ProjectileDeflection::Reverse;
             let owner = self.projectile_base().state.lock().owner.clone();
-            if self.deflect(deflection, None, owner, false) {
-                self.set_velocity(self.velocity() * 0.2);
+            if self.deflect_with_power(deflection, None, owner, false, DVec3::splat(0.2)) {
                 return deflection;
             }
         }

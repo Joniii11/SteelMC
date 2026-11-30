@@ -23,8 +23,8 @@ use crate::entity::damage::DamageSource;
 use crate::entity::projectile::triangle_random;
 use crate::entity::{
     DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityPose, EntitySpawnReason,
-    EntitySyncedData, LivingEntity, LivingEntityBase, Mob, MobBase, Monster, PathfinderMob,
-    SharedEntity, SpawnRule, sync_dirty_mob_effects,
+    EntitySyncedData, LivingEntity, LivingEntityBase, LivingEntitySyncedData, Mob, MobBase,
+    Monster, PathfinderMob, SharedEntity, SpawnRule, sync_dirty_mob_effects,
 };
 use crate::physics::MoveResult;
 use crate::world::{LevelReader, World};
@@ -286,6 +286,10 @@ impl Entity for BlazeEntity {
 }
 
 impl LivingEntity for BlazeEntity {
+    fn living_synced_data(&self) -> Option<&dyn LivingEntitySyncedData> {
+        Some(&self.entity_data)
+    }
+
     fn living_base(&self) -> &LivingEntityBase {
         &self.living_base
     }

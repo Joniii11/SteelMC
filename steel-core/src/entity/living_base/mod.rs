@@ -26,6 +26,7 @@ use steel_registry::mob_effect_instance::{
 use steel_registry::vanilla_attributes;
 use steel_registry::vanilla_entity_data::VanillaLivingEntityData;
 use steel_registry::vanilla_mob_effects;
+use steel_utils::TICKS_PER_SECOND;
 use steel_utils::locks::{IntoShared, Shared, SyncMutex};
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::InteractionHand;
@@ -715,6 +716,7 @@ struct LivingEntityState {
     swing: LivingSwingState,
     active_item_use: Option<ActiveItemUseState>,
     no_jump_delay: i32,
+    remove_arrow_time: i32,
     no_action_time: i32,
     combat_tracker: CombatTracker,
 }
@@ -753,6 +755,7 @@ impl LivingEntityState {
             swing: LivingSwingState::new(),
             active_item_use: None,
             no_jump_delay: 0,
+            remove_arrow_time: 0,
             no_action_time: 0,
             combat_tracker: CombatTracker::new(),
         }
@@ -1640,6 +1643,20 @@ impl LivingEntityBase {
     pub fn dampen_travel_input(&self) {
         let mut state = self.state.lock();
         state.travel_input = state.travel_input.dampened();
+    }
+
+    /// Returns true on the tick a stuck arrow falls out.
+    pub(super) fn tick_arrow_removal(&self, count: i32) -> bool {
+        const ARROW_REMOVAL_SECONDS: i32 = 30;
+        if count <= 0 {
+            return false;
+        }
+        let mut state = self.state.lock();
+        if state.remove_arrow_time <= 0 {
+            state.remove_arrow_time = TICKS_PER_SECOND * (ARROW_REMOVAL_SECONDS - count);
+        }
+        state.remove_arrow_time -= 1;
+        state.remove_arrow_time <= 0
     }
 
     /// Returns vanilla jump cooldown ticks.

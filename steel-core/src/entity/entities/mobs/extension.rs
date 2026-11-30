@@ -30,8 +30,8 @@ use crate::entity::ai::goal::{
 use crate::entity::damage::DamageSource;
 use crate::entity::{
     Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntityPose, EntitySyncedData,
-    LivingEntity, LivingEntityBase, LivingTravelInput, Mob, MobBase, Monster, PathfinderMob,
-    RemovalReason, SharedEntity, sync_dirty_mob_effects,
+    LivingEntity, LivingEntityBase, LivingEntitySyncedData, LivingTravelInput, Mob, MobBase,
+    Monster, PathfinderMob, RemovalReason, SharedEntity, sync_dirty_mob_effects,
 };
 use crate::physics::MoveResult;
 use crate::player::Player;
@@ -608,6 +608,10 @@ impl Entity for ExtensionMob {
 }
 
 impl LivingEntity for ExtensionMob {
+    fn living_synced_data(&self) -> Option<&dyn LivingEntitySyncedData> {
+        Some(&self.entity_data)
+    }
+
     fn living_base(&self) -> &LivingEntityBase {
         &self.living_base
     }

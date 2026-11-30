@@ -21,7 +21,9 @@ use steel_utils::translations::CHAT_SQUARE_BRACKETS;
 use steel_utils::types::{InteractionHand, SignTextSlot};
 use text_components::{Modifier as _, TextComponent};
 
-use crate::behavior::items::{DefaultItemBehavior, SpawnEggItem, block_transformer};
+use crate::behavior::items::{
+    ArrowItemBehavior, DefaultItemBehavior, SpawnEggItem, block_transformer,
+};
 use crate::behavior::{InteractionResult, InventoryTickContext, UseItemContext, UseOnContext};
 use crate::block_entity::entities::{SignBlockEntity, SignText};
 use crate::entity::consume_effect::apply_consume_effect;
@@ -292,6 +294,11 @@ pub trait ItemBehavior: Send + Sync {
     #[must_use]
     fn can_fit_inside_container_items(&self) -> bool {
         true
+    }
+
+    /// Supplies the arrow entity created when this ammunition is fired.
+    fn as_arrow_item(&self) -> Option<&dyn ArrowItemBehavior> {
+        None
     }
 
     /// Returns this item behavior as a `SpawnEggItem`.

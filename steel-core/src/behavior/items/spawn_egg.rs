@@ -130,7 +130,7 @@ impl SpawnEggItem {
         offspring.set_rotation((0.0, 0.0));
         offspring.set_old_position_to_current();
         offspring.base().set_old_rotation_to_current();
-        apply_implicit_item_stack_components(&offspring, stack);
+        apply_implicit_item_stack_components(offspring.as_ref(), stack);
         add_spawned_entity(&world, Arc::clone(&offspring)).ok()?;
         Some(offspring)
     }

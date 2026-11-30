@@ -664,6 +664,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         !self.is_removed() && self.is_pickable()
     }
 
+    /// Whether a projectile should react to this entity after trying to hurt it.
+    fn projectile_receives_side_effects_on_hit(&self, _was_hurt: bool) -> bool {
+        true
+    }
+
     /// Returns this entity's Vanilla projectile deflection behavior.
     fn deflection(&self, _projectile: &dyn Projectile) -> ProjectileDeflection {
         if REGISTRY

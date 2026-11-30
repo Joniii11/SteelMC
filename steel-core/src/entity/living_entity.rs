@@ -785,13 +785,17 @@ pub trait LivingEntity: Entity {
             damage = f32::MAX;
         }
 
-        let max_no_damage_ticks = self.as_player().map_or(
-            crate::combat::DEFAULT_MAX_NO_DAMAGE_TICKS,
-            |player| player.combat_profile().max_no_damage_ticks,
-        );
-        let Some((took_full_damage, effective_amount)) = self
-            .living_base()
-            .apply_damage_cooldown_with_max(damage, source.bypasses_cooldown(), max_no_damage_ticks)
+        let max_no_damage_ticks = self
+            .as_player()
+            .map_or(crate::combat::DEFAULT_MAX_NO_DAMAGE_TICKS, |player| {
+                player.combat_profile().max_no_damage_ticks
+            });
+        let Some((took_full_damage, effective_amount)) =
+            self.living_base().apply_damage_cooldown_with_max(
+                damage,
+                source.bypasses_cooldown(),
+                max_no_damage_ticks,
+            )
         else {
             return false;
         };
@@ -2392,6 +2396,13 @@ pub trait LivingEntity: Entity {
 
     /// Ticks living-entity counters after movement.
     fn tick_living_state(&self) {
+        if let Some(data) = self.living_synced_data() {
+            let count = data.arrow_count();
+            if self.living_base().tick_arrow_removal(count) {
+                data.set_arrow_count(count - 1);
+            }
+        }
+
         if let Some(mob) = self.as_mob() {
             mob.tick_body_rotation_control();
         }

@@ -500,15 +500,24 @@ fn is_collision_path_clear(
     end_pos: DVec3,
     mut blocks_ray: impl FnMut(BlockPos) -> bool,
 ) -> bool {
+    first_block_on_ray(start_pos, end_pos, |pos| blocks_ray(pos).then_some(())).is_none()
+}
+
+#[inline]
+fn first_block_on_ray<T>(
+    start_pos: DVec3,
+    end_pos: DVec3,
+    mut clip_block: impl FnMut(BlockPos) -> Option<T>,
+) -> Option<T> {
     if start_pos == end_pos {
-        return true;
+        return None;
     }
 
     let to = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end_pos, start_pos);
     let from = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start_pos, end_pos);
     let mut block = BlockPos::from(from);
-    if blocks_ray(block) {
-        return false;
+    if let Some(hit) = clip_block(block) {
+        return Some(hit);
     }
 
     let difference = to - from;
@@ -566,12 +575,12 @@ fn is_collision_path_clear(
             block.0.z += step.z;
             next.z += delta.z;
         }
-        if blocks_ray(block) {
-            return false;
+        if let Some(hit) = clip_block(block) {
+            return Some(hit);
         }
     }
 
-    true
+    None
 }
 
 /// Returns the inclusive block-coordinate envelope visited by one axis of Vanilla's block DDA.
@@ -720,88 +729,10 @@ impl World {
         block_shape: ClipBlockShape,
         fluid: ClipFluid,
     ) -> ClipHitResult {
-        if start_pos == end_pos {
-            return Self::clip_miss(start_pos, end_pos);
-        }
-
-        let adjust = -1.0e-7f64;
-        let to = end_pos.lerp(start_pos, adjust);
-        let from = start_pos.lerp(end_pos, adjust);
-
-        let mut block = BlockPos::new(
-            from.x.floor() as i32,
-            from.y.floor() as i32,
-            from.z.floor() as i32,
-        );
-
-        if let Some(hit) = self.clip_block_and_fluid(block, start_pos, end_pos, block_shape, fluid)
-        {
-            return hit;
-        }
-
-        let difference = to - from;
-
-        let step = difference.signum().as_ivec3();
-
-        let delta = DVec3::new(
-            if step.x == 0 {
-                f64::MAX
-            } else {
-                (f64::from(step.x)) / difference.x
-            },
-            if step.y == 0 {
-                f64::MAX
-            } else {
-                (f64::from(step.y)) / difference.y
-            },
-            if step.z == 0 {
-                f64::MAX
-            } else {
-                (f64::from(step.z)) / difference.z
-            },
-        );
-
-        let mut next = DVec3::new(
-            delta.x
-                * (if step.x > 0 {
-                    1.0 - (from.x - from.x.floor())
-                } else {
-                    from.x - from.x.floor()
-                }),
-            delta.y
-                * (if step.y > 0 {
-                    1.0 - (from.y - from.y.floor())
-                } else {
-                    from.y - from.y.floor()
-                }),
-            delta.z
-                * (if step.z > 0 {
-                    1.0 - (from.z - from.z.floor())
-                } else {
-                    from.z - from.z.floor()
-                }),
-        );
-
-        while next.x <= 1.0 || next.y <= 1.0 || next.z <= 1.0 {
-            if next.x < next.y && next.x < next.z {
-                block.0.x += step.x;
-                next.x += delta.x;
-            } else if next.y < next.z {
-                block.0.y += step.y;
-                next.y += delta.y;
-            } else {
-                block.0.z += step.z;
-                next.z += delta.z;
-            }
-
-            if let Some(hit) =
-                self.clip_block_and_fluid(block, start_pos, end_pos, block_shape, fluid)
-            {
-                return hit;
-            }
-        }
-
-        Self::clip_miss(start_pos, end_pos)
+        first_block_on_ray(start_pos, end_pos, |pos| {
+            self.clip_block_and_fluid(pos, start_pos, end_pos, block_shape, fluid)
+        })
+        .unwrap_or_else(|| Self::clip_miss(start_pos, end_pos))
     }
 
     /// Returns whether a collider-only, fluid-free clip misses every block.
@@ -835,6 +766,43 @@ impl World {
         fluid: ClipFluid,
     ) -> ClipHitResult {
         let hit = self.clip(start_pos, end_pos, block_shape, fluid);
+        self.clamp_clip_to_border(start_pos, hit)
+    }
+
+    /// Casts through the block behavior's collider for an entity's collision context.
+    pub(crate) fn clip_collider_including_border(
+        &self,
+        start: DVec3,
+        end: DVec3,
+        context: BlockCollisionContext,
+    ) -> ClipHitResult {
+        let hit = first_block_on_ray(start, end, |pos| {
+            let state = self.get_block_state(pos);
+            let shape = self.collider_shape(state, pos, context);
+            Self::clip_shape(pos, start, end, shape)
+                .map(|hit| Self::clip_with_interaction_override(pos, start, end, state, hit))
+        })
+        .unwrap_or_else(|| Self::clip_miss(start, end));
+        self.clamp_clip_to_border(start, hit)
+    }
+
+    pub(crate) fn collider_shape(
+        &self,
+        state: BlockStateId,
+        pos: BlockPos,
+        context: BlockCollisionContext,
+    ) -> OffsetVoxelShape {
+        let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
+        let shape = behavior.get_collision_shape(state, self, pos, context);
+        let offset = if shape.is_empty() {
+            DVec3::ZERO
+        } else {
+            behavior.get_collision_shape_offset(state, self, pos, context)
+        };
+        OffsetVoxelShape::new(shape, offset)
+    }
+
+    fn clamp_clip_to_border(&self, start_pos: DVec3, hit: ClipHitResult) -> ClipHitResult {
         let border = self.world_border_snapshot();
         if border.is_within_bounds_with_margin(start_pos.x, start_pos.z, 0.0)
             && !border.is_within_bounds_with_margin(hit.location.x, hit.location.z, 0.0)
@@ -1164,7 +1132,7 @@ impl World {
     }
 
     /// Mirrors Minecraft  `AABB.getDirection` for one block-local shape box.
-    pub(super) fn intersects_aabb_with_t(
+    pub(crate) fn intersects_aabb_with_t(
         start: DVec3,
         end: DVec3,
         min: DVec3,

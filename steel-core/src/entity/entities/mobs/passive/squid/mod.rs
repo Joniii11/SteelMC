@@ -25,8 +25,8 @@ use crate::{
     behavior::InteractionResult,
     entity::{
         AgeableMob, AgeableMobBase, Entity, EntityBase, EntityBaseLoad, EntitySyncedData,
-        LivingEntity, LivingEntityBase, Mob, MobBase, PathfinderMob, SharedEntity,
-        ai::goal::SquidRandomMovementGoal,
+        LivingEntity, LivingEntityBase, LivingEntitySyncedData, Mob, MobBase, PathfinderMob,
+        SharedEntity, ai::goal::SquidRandomMovementGoal,
     },
     physics::{MoveResult, MoverType},
     world::{DifficultyInstance, World},
@@ -379,6 +379,10 @@ impl Entity for SquidEntity {
 }
 
 impl LivingEntity for SquidEntity {
+    fn living_synced_data(&self) -> Option<&dyn LivingEntitySyncedData> {
+        Some(&self.entity_data)
+    }
+
     fn living_base(&self) -> &LivingEntityBase {
         &self.living_base
     }

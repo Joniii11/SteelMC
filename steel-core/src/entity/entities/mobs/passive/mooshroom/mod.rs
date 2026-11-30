@@ -45,8 +45,8 @@ use crate::entity::living_entity::shearing_loot_items;
 use crate::entity::{
     AgeableMob, AgeableMobBase, Animal, AnimalBase, DefaultEntityPush, Entity, EntityBase,
     EntityBaseLoad, EntityPose, EntitySpawnReason, EntitySyncedData, LivingEntity,
-    LivingEntityBase, Mob, MobBase, PathfinderMob, RemovalReason, SharedEntity, SpawnGroupData,
-    SpawnRule, next_entity_id, sync_dirty_mob_effects,
+    LivingEntityBase, LivingEntitySyncedData, Mob, MobBase, PathfinderMob, RemovalReason,
+    SharedEntity, SpawnGroupData, SpawnRule, next_entity_id, sync_dirty_mob_effects,
 };
 use crate::loot::vanilla_loot_tables;
 use crate::physics::MoveResult;
@@ -499,6 +499,10 @@ impl Entity for MushroomCowEntity {
 }
 
 impl LivingEntity for MushroomCowEntity {
+    fn living_synced_data(&self) -> Option<&dyn LivingEntitySyncedData> {
+        Some(&self.entity_data)
+    }
+
     fn mooshroom_loot_variant(&self) -> Option<MooshroomVariant> {
         Some(self.variant())
     }

@@ -39,8 +39,8 @@ use crate::entity::damage::DamageSource;
 use crate::entity::{
     AgeableMob, AgeableMobBase, Animal, AnimalBase, DefaultEntityPush, Entity, EntityBase,
     EntityBaseLoad, EntityPose, EntitySpawnReason, EntitySyncedData, LivingEntity,
-    LivingEntityBase, Mob, MobBase, PathfinderMob, RiderMove, SharedEntity, SpawnGroupData,
-    SpawnRule, entity_loot_ref, living_loot_equipment, position_rider_default,
+    LivingEntityBase, LivingEntitySyncedData, Mob, MobBase, PathfinderMob, RiderMove, SharedEntity,
+    SpawnGroupData, SpawnRule, entity_loot_ref, living_loot_equipment, position_rider_default,
     sync_dirty_mob_effects,
 };
 use crate::physics::MoveResult;
@@ -509,6 +509,10 @@ impl Entity for ChickenEntity {
 }
 
 impl LivingEntity for ChickenEntity {
+    fn living_synced_data(&self) -> Option<&dyn LivingEntitySyncedData> {
+        Some(&self.entity_data)
+    }
+
     fn living_base(&self) -> &LivingEntityBase {
         &self.living_base
     }

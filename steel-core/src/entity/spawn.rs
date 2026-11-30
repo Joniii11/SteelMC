@@ -15,7 +15,7 @@ use steel_utils::{BlockPos, Identifier, UuidExt, WorldAabb, axis::Axis, types::D
 use text_components::TextComponent;
 use uuid::Uuid;
 
-use super::{AddEntityError, CustomData, ENTITIES, SharedEntity};
+use super::{AddEntityError, CustomData, ENTITIES, Entity, SharedEntity};
 use crate::entity::entity::{read_nbt_dvec3, read_nbt_rotation, sanitize_nbt_motion};
 use crate::entity::{EntityBaseSaveData, EntityFireFreezeState, EntityLoadRequest};
 use crate::physics::{CollisionWorld, WorldCollisionProvider, collide};
@@ -323,7 +323,7 @@ fn load_entity_save_data(nbt: &BorrowedNbtCompoundView<'_, '_>) -> EntityBaseSav
 }
 
 /// Applies the implicit entity data carried by an item stack.
-pub(crate) fn apply_implicit_item_stack_components(entity: &SharedEntity, item_stack: &ItemStack) {
+pub(crate) fn apply_implicit_item_stack_components(entity: &dyn Entity, item_stack: &ItemStack) {
     entity.apply_implicit_item_components(item_stack);
 
     if let Some(custom_name) = item_stack.get(CUSTOM_NAME) {
@@ -341,7 +341,7 @@ pub(crate) fn apply_item_stack_components(
     item_stack: &ItemStack,
     user_is_operator: bool,
 ) -> Result<(), EntitySpawnError> {
-    apply_implicit_item_stack_components(entity, item_stack);
+    apply_implicit_item_stack_components(entity.as_ref(), item_stack);
 
     let Some(entity_data) = item_stack.get(ENTITY_DATA) else {
         return Ok(());

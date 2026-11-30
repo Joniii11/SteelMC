@@ -195,7 +195,7 @@ impl AbstractThrownPotion for LingeringPotionEntity {
         cloud.set_radius_per_tick(-cloud.radius() / cloud.duration() as f32);
 
         let cloud: SharedEntity = cloud;
-        apply_implicit_item_stack_components(&cloud, potion_item);
+        apply_implicit_item_stack_components(cloud.as_ref(), potion_item);
         if let Err(error) = world.try_add_entity(cloud) {
             log::debug!("world rejected a lingering potion cloud: {error}");
         }

@@ -22,8 +22,9 @@ use crate::entity::ai::goal::{
 use crate::entity::damage::DamageSource;
 use crate::entity::{
     DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntityPose,
-    EntitySpawnReason, EntitySyncedData, LivingEntity, LivingEntityBase, Mob, MobBase, Monster,
-    PathfinderMob, RemovalReason, SharedEntity, SpawnRule, sync_dirty_mob_effects,
+    EntitySpawnReason, EntitySyncedData, LivingEntity, LivingEntityBase, LivingEntitySyncedData,
+    Mob, MobBase, Monster, PathfinderMob, RemovalReason, SharedEntity, SpawnRule,
+    sync_dirty_mob_effects,
 };
 use crate::physics::MoveResult;
 use crate::world::{LevelReader, World};
@@ -225,6 +226,10 @@ impl Entity for EndermiteEntity {
 }
 
 impl LivingEntity for EndermiteEntity {
+    fn living_synced_data(&self) -> Option<&dyn LivingEntitySyncedData> {
+        Some(&self.entity_data)
+    }
+
     fn living_base(&self) -> &LivingEntityBase {
         &self.living_base
     }
