@@ -18,12 +18,12 @@ pub use block::{BlockBreakEvent, BlockPlaceEvent, InteractAction, PlayerInteract
 pub use entity::{EntityDamageEvent, EntityDeathEvent, EntityInfo, EntitySpawnEvent};
 pub use inventory::{InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent};
 pub use player::{
-    FoodLevelChangeEvent, PlayerChangedWorldEvent, PlayerChatEvent, PlayerCommandEvent,
-    PlayerDeathEvent, PlayerDropItemEvent, PlayerExpChangeEvent, PlayerGameModeChangeEvent,
-    PlayerInteractEntityEvent, PlayerItemHeldEvent, PlayerJoinEvent, PlayerMoveEvent,
-    PlayerPickupItemEvent, PlayerPreLoginEvent, PlayerQuitEvent, PlayerRespawnEvent,
-    PlayerSwapHandsEvent, PlayerTeleportEvent, PlayerToggleEvent, SignChangeEvent, TeleportCause,
-    ToggleKind,
+    DeathOptions, FoodLevelChangeEvent, PlayerChangedWorldEvent, PlayerChatEvent,
+    PlayerCommandEvent, PlayerDeathEvent, PlayerDropItemEvent, PlayerExpChangeEvent,
+    PlayerFinishUseEvent, PlayerGameModeChangeEvent, PlayerInteractEntityEvent,
+    PlayerItemHeldEvent, PlayerJoinEvent, PlayerMoveEvent, PlayerPickupItemEvent,
+    PlayerPreLoginEvent, PlayerQuitEvent, PlayerRespawnEvent, PlayerSwapHandsEvent,
+    PlayerTeleportEvent, PlayerToggleEvent, SignChangeEvent, TeleportCause, ToggleKind,
 };
 pub use server::{CommandSenderKind, PluginMessageEvent, ServerCommandEvent, ServerListPingEvent};
 pub use world::{
@@ -159,6 +159,8 @@ pub struct Events {
     pub toggle: EventBus<PlayerToggleEvent>,
     /// A player swaps hands.
     pub swap_hands: EventBus<PlayerSwapHandsEvent>,
+    /// A player finishes actively using an item.
+    pub finish_use: EventBus<PlayerFinishUseEvent>,
     /// A player drops items.
     pub drop_item: EventBus<PlayerDropItemEvent>,
     /// A player picks up an item entity.

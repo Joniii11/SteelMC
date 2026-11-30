@@ -274,6 +274,7 @@ fn fire_block_place(context: &BlockPlaceContext<'_>, state: BlockStateId) -> boo
         player,
         world: Arc::clone(context.world),
         pos: context.place_pos(),
+        item: context.with_item(Clone::clone),
         state,
         against: context.hit_pos(),
         cancelled: false,

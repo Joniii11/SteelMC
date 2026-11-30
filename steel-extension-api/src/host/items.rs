@@ -2,13 +2,17 @@
 use super::{events::parse_text, players::find};
 use crate::{
     PlayerId,
-    items::{DataEntry, EnchantmentLevel, Glint, ItemSpec},
+    effects::Effect,
+    items::{DataEntry, EnchantmentLevel, ExchangeOutcome, ExchangeSlot, Glint, ItemSpec},
 };
 use simdnbt::owned::{NbtCompound, NbtTag};
 use stabby::{string::String as ApiString, vec::Vec as ApiVec};
 use steel_core::{
     inventory::container::Container,
-    player::{Player, player_inventory::Prediction},
+    player::{
+        Player,
+        player_inventory::{PlayerInventory, Prediction},
+    },
     server::Server as CoreServer,
 };
 use steel_registry::{
@@ -234,6 +238,11 @@ pub(crate) fn give(server: &CoreServer, id: PlayerId, item: &ItemSpec) -> Result
     changed(&player);
     Ok(dropped)
 }
+
+mod exchange;
+pub(crate) use exchange::{
+    capture_slot, checked_stack, dyed, enchanted, exchange_inventory, with_effect,
+};
 
 pub(crate) fn set_item_data(
     server: &CoreServer,

@@ -28,11 +28,11 @@ pub use api::{
 };
 pub use more::api::{
     ChunkLoadEvent, ChunkUnloadEvent, DropItemEvent, EntityDeathEvent, EntitySpawnEvent,
-    ExpChangeEvent, ExplosionEvent, FoodLevelChangeEvent, GameModeChangeEvent, InteractEntityEvent,
-    InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent, ItemHeldEvent, PickupItemEvent,
-    PistonEvent, PluginMessageEvent, RespawnEvent, ServerCommandEvent, ServerListPingEvent,
-    SignChangeEvent, SwapHandsEvent, ToggleEvent, WeatherChangeEvent, WorldChangeEvent,
-    WorldLoadEvent, WorldUnloadEvent,
+    ExpChangeEvent, ExplosionEvent, FinishUseEvent, FoodLevelChangeEvent, GameModeChangeEvent,
+    InteractEntityEvent, InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent,
+    ItemHeldEvent, PickupItemEvent, PistonEvent, PluginMessageEvent, RespawnEvent,
+    ServerCommandEvent, ServerListPingEvent, SignChangeEvent, SwapHandsEvent, ToggleEvent,
+    WeatherChangeEvent, WorldChangeEvent, WorldLoadEvent, WorldUnloadEvent,
 };
 
 /// Which player state a [`ToggleEvent`] changes.
@@ -231,13 +231,14 @@ pub mod api {
     use crate::{BlockPos, BlockState, Hooks, PlayerId, Position, Server, World, players::Uuid};
     use stabby::{option::Option as StableOption, str::Str, string::String as ApiString};
 
-    use crate::ApiResult;
     #[cfg(feature = "host")]
     use crate::host::events::{
         self as host, BreakAccess, ChatAccess, CommandAccess, DamageAccess, DeathAccess,
         InteractAccess, JoinAccess, MoveAccess, PlaceAccess, PreLoginAccess, QuitAccess,
         TeleportAccess,
     };
+    use crate::{ApiResult, block_behavior::types::ItemStack};
+    use stabby::vec::Vec as ApiVec;
     #[cfg(feature = "host")]
     use steel_core::entity::Entity;
 
@@ -665,6 +666,11 @@ pub mod api {
         pub fn pos(&self) -> BlockPos {
             host::block_pos(self.host().event.pos)
         }
+        /// Item used for this placement, including its extension data.
+        #[must_use]
+        pub fn item(&self) -> crate::items::ItemSpec {
+            crate::host::items::to_spec(&self.host().event.item)
+        }
         /// Clicked block the placement is against.
         #[must_use]
         pub fn against(&self) -> BlockPos {
@@ -805,6 +811,73 @@ pub mod api {
     }
 
     impl<'a> DeathEvent<'a> {
+        /// Registry key of the lethal damage type.
+        #[must_use]
+        pub fn cause(&self) -> ApiString {
+            self.host().event.damage_type.key.to_string().into()
+        }
+
+        /// Whether game rules, game mode and the event currently allow inventory drops.
+        #[must_use]
+        pub fn has_inventory_drops(&self) -> bool {
+            self.host().event.has_inventory_drops()
+        }
+
+        /// Takes ownership of this death's inventory drops, preserving native components.
+        /// Further calls see empty slots. When inventory is retained it is left intact.
+        pub fn take_inventory_drops(&mut self) -> ApiResult<ApiVec<ItemStack>> {
+            let access = self.host_mut();
+            if !access.writable() {
+                return Err(ApiString::from("a monitor cannot take death drops")).into();
+            }
+            Ok(access
+                .event
+                .take_inventory_drops()
+                .into_iter()
+                .map(ItemStack::from_host)
+                .collect())
+            .into()
+        }
+
+        /// Entity credited with this kill, including combat followed by environmental damage.
+        #[must_use]
+        pub fn killer(&self) -> StableOption<EntityInfo> {
+            self.host()
+                .event
+                .killer
+                .as_ref()
+                .map(host::entity_info)
+                .into()
+        }
+
+        /// Whether inventory loss at death spawns item entities.
+        #[must_use]
+        pub fn drop_items(&self) -> bool {
+            self.host().event.options.drop_items
+        }
+
+        /// Controls item spawning when the player loses their inventory. The keep-inventory
+        /// rule and experience drops retain their normal behavior.
+        pub fn set_drop_items(&mut self, drop_items: bool) {
+            let access = self.host_mut();
+            if access.writable() {
+                access.event.options.drop_items = drop_items;
+            }
+        }
+
+        /// Whether this death starts a respawn without waiting for the client request.
+        #[must_use]
+        pub fn immediate_respawn(&self) -> bool {
+            self.host().event.options.immediate_respawn
+        }
+
+        /// Overrides the world's immediate-respawn rule for this death.
+        pub fn set_immediate_respawn(&mut self, immediate: bool) {
+            let access = self.host_mut();
+            if access.writable() {
+                access.event.options.immediate_respawn = immediate;
+            }
+        }
         /// Dead player.
         #[must_use]
         pub fn player(&self) -> PlayerId {
@@ -823,20 +896,20 @@ pub mod api {
         /// Death message as JSON, if any.
         #[must_use]
         pub fn message(&self) -> StableOption<ApiString> {
-            host::text_json(self.host().event.message.as_ref())
+            host::text_json(self.host().event.options.message.as_ref())
         }
         /// Replaces the death message (JSON or plain text).
         pub fn set_message(&mut self, message: Str<'_>) {
             let access = self.host_mut();
             if access.writable() {
-                access.event.message = Some(host::parse_text(message.as_str()));
+                access.event.options.message = Some(host::parse_text(message.as_str()));
             }
         }
         /// Suppresses the death message.
         pub fn clear_message(&mut self) {
             let access = self.host_mut();
             if access.writable() {
-                access.event.message = None;
+                access.event.options.message = None;
             }
         }
     }

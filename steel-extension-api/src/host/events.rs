@@ -541,11 +541,11 @@ pub(crate) fn redirect_teleport(
 // Iteration-2 events; the extension bindings call these generated functions directly.
 use crate::events::more::api::{
     ChunkLoadEvent, ChunkUnloadEvent, DropItemEvent, EntityDeathEvent, EntitySpawnEvent,
-    ExpChangeEvent, ExplosionEvent, FoodLevelChangeEvent, GameModeChangeEvent, InteractEntityEvent,
-    InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent, ItemHeldEvent, PickupItemEvent,
-    PistonEvent, PluginMessageEvent, RespawnEvent, ServerCommandEvent, ServerListPingEvent,
-    SignChangeEvent, SwapHandsEvent, ToggleEvent, WeatherChangeEvent, WorldChangeEvent,
-    WorldLoadEvent, WorldUnloadEvent,
+    ExpChangeEvent, ExplosionEvent, FinishUseEvent, FoodLevelChangeEvent, GameModeChangeEvent,
+    InteractEntityEvent, InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent,
+    ItemHeldEvent, PickupItemEvent, PistonEvent, PluginMessageEvent, RespawnEvent,
+    ServerCommandEvent, ServerListPingEvent, SignChangeEvent, SwapHandsEvent, ToggleEvent,
+    WeatherChangeEvent, WorldChangeEvent, WorldLoadEvent, WorldUnloadEvent,
 };
 use steel_core::extension::events as core;
 
@@ -579,6 +579,12 @@ player_handler!(
     swap_hands,
     core::PlayerSwapHandsEvent,
     SwapHandsEvent
+);
+player_handler!(
+    FinishUseHandler,
+    finish_use,
+    core::PlayerFinishUseEvent,
+    FinishUseEvent
 );
 player_handler!(
     DropItemHandler,
@@ -708,6 +714,7 @@ pub(crate) type GameModeAccess<'a> = Access<'a, core::PlayerGameModeChangeEvent>
 pub(crate) type ItemHeldAccess<'a> = Access<'a, core::PlayerItemHeldEvent>;
 pub(crate) type ToggleAccess<'a> = Access<'a, core::PlayerToggleEvent>;
 pub(crate) type SwapHandsAccess<'a> = Access<'a, core::PlayerSwapHandsEvent>;
+pub(crate) type FinishUseAccess<'a> = Access<'a, core::PlayerFinishUseEvent>;
 pub(crate) type DropItemAccess<'a> = Access<'a, core::PlayerDropItemEvent>;
 pub(crate) type PickupItemAccess<'a> = Access<'a, core::PlayerPickupItemEvent>;
 pub(crate) type InteractEntityAccess<'a> = Access<'a, core::PlayerInteractEntityEvent>;

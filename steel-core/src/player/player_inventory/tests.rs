@@ -46,6 +46,21 @@ use super::{
 };
 
 #[test]
+fn failed_slot_edit_preserves_items_and_hand_identity() {
+    init_vanilla_registry();
+    let mut inventory = PlayerInventory::new();
+    inventory.set_item(0, ItemStack::new(&vanilla_items::DIAMOND_SWORD));
+    inventory.adopt_use_item(InteractionHand::MainHand);
+    let result = inventory.try_edit_slots(|staged| {
+        staged.set_item(0, ItemStack::new(&vanilla_items::IRON_SWORD));
+        Err("cancel")
+    });
+    assert!(result.is_err());
+    assert!(inventory.get_item(0).is(&vanilla_items::DIAMOND_SWORD));
+    assert!(inventory.holds_use_item(InteractionHand::MainHand));
+}
+
+#[test]
 fn death_drops_destroy_vanishing_items() {
     init_vanilla_registry();
     let mut inventory = PlayerInventory::new();

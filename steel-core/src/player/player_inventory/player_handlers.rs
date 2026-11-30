@@ -310,6 +310,14 @@ impl Player {
             .fire_event(
                 |events| &events.inventory_click,
                 |player| crate::extension::events::InventoryClickEvent {
+                    player_slot: usize::try_from(packet.slot_num)
+                        .ok()
+                        .and_then(|index| menu.behavior().slots().get(index))
+                        .and_then(|slot| slot.storage().physical_key())
+                        .and_then(|(container, index)| {
+                            (container == ContainerId::from(&player.inventory)).then_some(index)
+                        }),
+                    carried: menu.behavior().carried().clone(),
                     player,
                     container_id: packet.container_id,
                     slot: packet.slot_num,

@@ -3,12 +3,12 @@
 use super::{
     BlockBreakEvent, BlockPlaceEvent, ChatEvent, ChunkLoadEvent, ChunkUnloadEvent, CommandEvent,
     DamageEvent, DeathEvent, DropItemEvent, EntityDeathEvent, EntitySpawnEvent, EventPriority,
-    ExpChangeEvent, ExplosionEvent, FoodLevelChangeEvent, GameModeChangeEvent, InteractEntityEvent,
-    InteractEvent, InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent, ItemHeldEvent,
-    JoinEvent, MoveEvent, PickupItemEvent, PistonEvent, PluginMessageEvent, PreLoginEvent,
-    QuitEvent, RespawnEvent, ServerCommandEvent, ServerListPingEvent, SignChangeEvent,
-    SwapHandsEvent, TeleportEvent, ToggleEvent, WeatherChangeEvent, WorldChangeEvent,
-    WorldLoadEvent, WorldUnloadEvent,
+    ExpChangeEvent, ExplosionEvent, FinishUseEvent, FoodLevelChangeEvent, GameModeChangeEvent,
+    InteractEntityEvent, InteractEvent, InventoryClickEvent, InventoryCloseEvent,
+    InventoryOpenEvent, ItemHeldEvent, JoinEvent, MoveEvent, PickupItemEvent, PistonEvent,
+    PluginMessageEvent, PreLoginEvent, QuitEvent, RespawnEvent, ServerCommandEvent,
+    ServerListPingEvent, SignChangeEvent, SwapHandsEvent, TeleportEvent, ToggleEvent,
+    WeatherChangeEvent, WorldChangeEvent, WorldLoadEvent, WorldUnloadEvent,
 };
 use crate::{Hooks, Server, callbacks::Table};
 
@@ -233,6 +233,15 @@ cancellable!(
     on_swap_hands,
     on_swap_hands_with,
     "Handles a hand swap."
+);
+cancellable!(
+    FINISH_USE,
+    finish_use_trampoline,
+    FinishUseEvent,
+    subscribe_finish_use,
+    on_finish_use,
+    on_finish_use_with,
+    "Handles the completion of active item use."
 );
 cancellable!(
     DROP_ITEM,

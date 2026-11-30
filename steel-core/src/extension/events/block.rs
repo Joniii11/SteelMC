@@ -37,6 +37,8 @@ pub struct BlockPlaceEvent {
     pub world: Arc<World>,
     /// Placement position.
     pub pos: BlockPos,
+    /// Stack used for the placement, including extension data.
+    pub item: steel_registry::item_stack::ItemStack,
     /// State to place.
     pub state: BlockStateId,
     /// Clicked block the placement is against.
