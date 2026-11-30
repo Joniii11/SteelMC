@@ -252,6 +252,13 @@ pub mod api {
                 .into()
         }
 
+        /// Whether the player currently has this status effect.
+        pub fn has_effect(&self, player: PlayerId, effect: Str<'_>) -> ApiResult<bool> {
+            host::has_effect(self.host(), player, effect.as_str())
+                .map_err(ApiString::from)
+                .into()
+        }
+
         /// Gives experience points (negative removes), firing the experience change event.
         pub fn give_experience(&self, player: PlayerId, points: i32) -> ApiResult<()> {
             host::give_experience(self.host(), player, points)

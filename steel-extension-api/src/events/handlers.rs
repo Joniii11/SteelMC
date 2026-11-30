@@ -1,14 +1,15 @@
 //! Closure subscriptions built on the native `subscribe_*` bindings.
 
 use super::{
-    BlockBreakEvent, BlockPlaceEvent, ChatEvent, ChunkLoadEvent, ChunkUnloadEvent, CommandEvent,
-    DamageEvent, DeathEvent, DropItemEvent, EntityDeathEvent, EntitySpawnEvent, EventPriority,
-    ExpChangeEvent, ExplosionEvent, FinishUseEvent, FoodLevelChangeEvent, GameModeChangeEvent,
-    InteractEntityEvent, InteractEvent, InventoryClickEvent, InventoryCloseEvent,
-    InventoryOpenEvent, ItemHeldEvent, JoinEvent, MoveEvent, PickupItemEvent, PistonEvent,
-    PluginMessageEvent, PreLoginEvent, QuitEvent, RespawnEvent, ServerCommandEvent,
-    ServerListPingEvent, SignChangeEvent, SwapHandsEvent, TeleportEvent, ToggleEvent,
-    WeatherChangeEvent, WorldChangeEvent, WorldLoadEvent, WorldUnloadEvent,
+    BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, ChatEvent, ChunkLoadEvent,
+    ChunkUnloadEvent, CommandEvent, DamageEvent, DeathEvent, DropItemEvent, EntityDeathEvent,
+    EntitySpawnEvent, EventPriority, ExpChangeEvent, ExplosionEvent, FinishUseEvent,
+    FoodLevelChangeEvent, GameModeChangeEvent, InteractEntityEvent, InteractEvent,
+    InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent, ItemHeldEvent, JoinEvent,
+    MoveEvent, PickupItemEvent, PistonEvent, PluginMessageEvent, PreLoginEvent, QuitEvent,
+    RespawnEvent, ServerCommandEvent, ServerListPingEvent, SignChangeEvent, SwapHandsEvent,
+    TeleportEvent, ToggleEvent, WeatherChangeEvent, WorldChangeEvent, WorldLoadEvent,
+    WorldUnloadEvent,
 };
 use crate::{Hooks, Server, callbacks::Table};
 
@@ -127,6 +128,15 @@ cancellable!(
     on_block_break,
     on_block_break_with,
     "Handles a player block break."
+);
+cancellable!(
+    BUCKET_EMPTY,
+    bucket_empty_trampoline,
+    BucketEmptyEvent,
+    subscribe_bucket_empty,
+    on_bucket_empty,
+    on_bucket_empty_with,
+    "Handles a filled bucket before it changes the world."
 );
 cancellable!(
     BLOCK_PLACE,

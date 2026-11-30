@@ -14,7 +14,9 @@ mod player;
 mod server;
 mod world;
 
-pub use block::{BlockBreakEvent, BlockPlaceEvent, InteractAction, PlayerInteractEvent};
+pub use block::{
+    BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, InteractAction, PlayerInteractEvent,
+};
 pub use entity::{EntityDamageEvent, EntityDeathEvent, EntityInfo, EntitySpawnEvent};
 pub use inventory::{InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent};
 pub use player::{
@@ -137,6 +139,8 @@ pub struct Events {
     pub block_break: EventBus<BlockBreakEvent>,
     /// A player block placement, before the block is set.
     pub block_place: EventBus<BlockPlaceEvent>,
+    /// A filled bucket is about to empty at its resolved target.
+    pub bucket_empty: EventBus<BucketEmptyEvent>,
     /// A player click on a block or in the air.
     pub interact: EventBus<PlayerInteractEvent>,
     /// Damage to a living entity, before it is applied.

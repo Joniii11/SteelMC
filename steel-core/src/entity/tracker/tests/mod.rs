@@ -159,6 +159,7 @@ fn track_entity_for_player(tracker: &EntityTracker, entity: &SharedEntity, playe
         ),
         registered_chunk: ChunkPos::from_entity_pos(pos),
         seen_by: SyncRwLock::new(seen_by),
+        armor_audience: ArmorAudience::default(),
     };
     assert!(
         tracker

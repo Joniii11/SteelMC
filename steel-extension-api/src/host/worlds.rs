@@ -160,6 +160,21 @@ pub(crate) fn insert_stack(
     Ok(remaining)
 }
 
+pub(crate) fn drop_ender_chest(
+    world: &Arc<CoreWorld>,
+    id: PlayerId,
+    position: Position,
+) -> Result<(), String> {
+    let owner = world
+        .players
+        .get_by_uuid(&uuid::Uuid::from_bytes(id.bytes))
+        .filter(|player| player.id() == id.entity_id && !player.is_removed())
+        .ok_or("ender chest owner is no longer in this world")?;
+    let result = world.drop_container_contents(&owner.ender_chest_inventory, dvec(position));
+    owner.broadcast_inventory_changes();
+    result
+}
+
 pub(crate) fn drop_stack(
     world: &Arc<CoreWorld>,
     position: Position,
@@ -170,9 +185,10 @@ pub(crate) fn drop_stack(
         return Err("item position must be finite".into());
     }
     world
-        .spawn_item(pos, stack)
+        .try_spawn_item(pos, stack)
+        .map_err(|error| error.to_string())?
         .map(|entity| entity.id())
-        .ok_or_else(|| "the item entity could not spawn".into())
+        .ok_or_else(|| "cannot drop an empty stack".into())
 }
 
 pub(crate) fn drop_item(

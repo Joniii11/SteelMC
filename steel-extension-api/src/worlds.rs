@@ -43,6 +43,33 @@ impl ChunkLeaseAccess for steel_core::chunk::chunk_request::ChunkRequestHandle {
     }
 }
 
+/// A native stack kept across callbacks or passed between extension threads.
+#[stabby::stabby]
+pub struct StoredStack {
+    stack: stabby::dynptr!(stabby::boxed::Box<dyn StoredStackAccess + Send + Sync>),
+}
+
+#[stabby::stabby(checked)]
+#[doc(hidden)]
+pub trait StoredStackAccess: Send + Sync {
+    extern "C" fn copy_stack(&self) -> crate::block_behavior::types::ItemStack;
+}
+
+#[cfg(feature = "host")]
+impl StoredStackAccess for steel_registry::item_stack::ItemStack {
+    extern "C" fn copy_stack(&self) -> crate::block_behavior::types::ItemStack {
+        crate::block_behavior::types::ItemStack::from_host(self.copy_with_count(self.count()))
+    }
+}
+
+impl StoredStack {
+    /// Returns an independent stack with all native components.
+    #[must_use]
+    pub fn copy_stack(&self) -> crate::block_behavior::types::ItemStack {
+        self.stack.copy_stack()
+    }
+}
+
 /// Vanilla weather state.
 #[stabby::stabby]
 #[repr(u8)]
@@ -63,7 +90,7 @@ pub enum Weather {
 #[stabby::host_api]
 /// World, entity and messaging bindings.
 pub mod api {
-    use super::{ChunkLease, Weather};
+    use super::{ChunkLease, StoredStack, Weather};
     use crate::{
         ApiResult, BlockPos, PlayerId, Position, Server, World, block_behavior::types::ItemStack,
         items::ItemSpec,
@@ -74,6 +101,15 @@ pub mod api {
 
     #[cfg(feature = "host")]
     use crate::host::worlds as host;
+
+    impl ItemStack {
+        /// Moves the native stack into an immutable handle that can be retained across ticks.
+        pub fn store(self) -> StoredStack {
+            StoredStack {
+                stack: stabby::boxed::Box::new(self.into_host()).into(),
+            }
+        }
+    }
 
     impl<'a> Server<'a> {
         /// Empties this player's ender chest and returns the intact nonempty stacks in slot order.
@@ -183,9 +219,19 @@ pub mod api {
                 .into()
         }
 
-        /// Drops one native stack with all components intact.
-        pub fn drop_stack(&self, position: Position, stack: ItemStack) -> ApiResult<i32> {
-            host::drop_stack(self.host(), position, stack.into_host())
+        /// Drops a player's ender chest in this world. Each successful spawn clears its
+        /// source slot. A failure leaves that slot and all unprocessed slots with the player.
+        pub fn drop_ender_chest(&self, owner: PlayerId, position: Position) -> ApiResult<()> {
+            host::drop_ender_chest(self.host(), owner, position)
+                .map_err(ApiString::from)
+                .into()
+        }
+
+        /// Attempts to drop one stack with all its components. The caller retains the
+        /// source stack, including when a spawn listener declines the item.
+        pub fn drop_stack(&self, position: Position, stack: &ItemStack) -> ApiResult<i32> {
+            let item = stack.host();
+            host::drop_stack(self.host(), position, item.copy_with_count(item.count()))
                 .map_err(ApiString::from)
                 .into()
         }

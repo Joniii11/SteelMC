@@ -1747,6 +1747,54 @@ fn extra_items_created_on_use_are_dropped_when_inventory_is_full() {
     assert!(item.get_item().is(&vanilla_items::GLASS_BOTTLE));
 }
 
+#[test]
+fn finish_use_listener_replacing_the_hand_preserves_the_new_stack() {
+    use crate::extension::{EventHandler, EventPriority, Extensions, events::PlayerFinishUseEvent};
+    struct ReplaceHand;
+    impl EventHandler<PlayerFinishUseEvent> for ReplaceHand {
+        fn handle(&self, event: &mut PlayerFinishUseEvent, _: EventPriority) {
+            event
+                .player
+                .inventory
+                .lock()
+                .set_item_in_hand(event.hand, ItemStack::new(&vanilla_items::DIAMOND));
+        }
+    }
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_test_world("finish_use_replaces_hand");
+    let player = test_player(Arc::clone(&fixture.world));
+    assert!(fixture.world.players.insert(Arc::clone(&player)));
+    let mut extensions = Extensions::default();
+    extensions.hooks.events.finish_use.subscribe(
+        EventPriority::Normal,
+        false,
+        Box::new(ReplaceHand),
+    );
+    assert!(fixture.world.extensions.set(Arc::new(extensions)).is_ok());
+    player.inventory.lock().set_item_in_hand(
+        InteractionHand::MainHand,
+        ItemStack::new(&vanilla_items::HONEY_BOTTLE),
+    );
+    let entity = Arc::clone(&player) as SharedEntity;
+    player.start_using_item(InteractionHand::MainHand);
+    let ticks = player
+        .living_base
+        .active_item_use()
+        .expect("honey bottle use should start")
+        .remaining_ticks();
+    for _ in 0..ticks {
+        player.tick_active_item_use(&entity);
+    }
+    assert!(
+        player
+            .inventory
+            .lock()
+            .get_item_in_hand(InteractionHand::MainHand)
+            .is(&vanilla_items::DIAMOND)
+    );
+}
+
 /// Regression test: drinking a honey bottle from a full inventory, through
 /// the real tick loop, must not lose the glass bottle remainder to the
 /// emptied hand slot being seen as free room and then overwritten.

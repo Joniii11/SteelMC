@@ -23,8 +23,8 @@ use crate::{BlockPos, PlayerId, Position};
 use stabby::string::String as ApiString;
 
 pub use api::{
-    BlockBreakEvent, BlockPlaceEvent, ChatEvent, CommandEvent, DamageEvent, DeathEvent,
-    InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent, TeleportEvent,
+    BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, ChatEvent, CommandEvent, DamageEvent,
+    DeathEvent, InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent, TeleportEvent,
 };
 pub use more::api::{
     ChunkLoadEvent, ChunkUnloadEvent, DropItemEvent, EntityDeathEvent, EntitySpawnEvent,
@@ -233,9 +233,9 @@ pub mod api {
 
     #[cfg(feature = "host")]
     use crate::host::events::{
-        self as host, BreakAccess, ChatAccess, CommandAccess, DamageAccess, DeathAccess,
-        InteractAccess, JoinAccess, MoveAccess, PlaceAccess, PreLoginAccess, QuitAccess,
-        TeleportAccess,
+        self as host, BreakAccess, BucketEmptyAccess, ChatAccess, CommandAccess, DamageAccess,
+        DeathAccess, InteractAccess, JoinAccess, MoveAccess, PlaceAccess, PreLoginAccess,
+        QuitAccess, TeleportAccess,
     };
     use crate::{ApiResult, block_behavior::types::ItemStack};
     use stabby::vec::Vec as ApiVec;
@@ -260,6 +260,9 @@ pub mod api {
     /// A player block break.
     #[opaque]
     pub struct BlockBreakEvent<'a>(&'a mut BreakAccess<'a>);
+    /// A filled bucket about to empty at the resolved destination.
+    #[opaque]
+    pub struct BucketEmptyEvent<'a>(&'a mut BucketEmptyAccess<'a>);
     /// A player block placement.
     #[opaque]
     pub struct BlockPlaceEvent<'a>(&'a mut PlaceAccess<'a>);
@@ -360,6 +363,17 @@ pub mod api {
                 token,
             );
         }
+        /// Subscribes to bucket use after the destination is known.
+        pub fn subscribe_bucket_empty(
+            &mut self,
+            priority: EventPriority,
+            ignore_cancelled: bool,
+            callback: extern "C" fn(BucketEmptyEvent<'_>, u64),
+            token: u64,
+        ) {
+            host::bucket_empty(self.host_mut(), priority, ignore_cancelled, callback, token);
+        }
+
         /// Subscribes `callback(event, token)` to clicks.
         pub fn subscribe_interact(
             &mut self,
@@ -645,6 +659,41 @@ pub mod api {
         }
     }
 
+    impl<'a> BucketEmptyEvent<'a> {
+        /// Player using the bucket.
+        pub fn player(&self) -> PlayerId {
+            host::player_id(&self.host().event.player)
+        }
+
+        /// World containing the destination.
+        pub fn world(&self) -> World<'a> {
+            World::from_host(self.host().world())
+        }
+
+        /// Actual target after resolving the clicked face and waterlogging.
+        pub fn pos(&self) -> BlockPos {
+            host::block_pos(self.host().event.pos)
+        }
+
+        /// Registry key of the bucket's fluid.
+        pub fn fluid(&self) -> ApiString {
+            self.host().event.fluid.key.to_string().into()
+        }
+
+        /// Whether the bucket stays full.
+        pub fn is_cancelled(&self) -> bool {
+            self.host().event.cancelled
+        }
+
+        /// Cancels or restores the bucket use.
+        pub fn set_cancelled(&mut self, cancelled: bool) {
+            let access = self.host_mut();
+            if access.writable() {
+                access.event.cancelled = cancelled;
+            }
+        }
+    }
+
     impl<'a> BlockPlaceEvent<'a> {
         /// Placing player.
         #[must_use]
@@ -737,6 +786,11 @@ pub mod api {
         #[must_use]
         pub fn item(&self) -> ApiString {
             self.host().event.item.to_string().into()
+        }
+        /// Whether the player is requesting secondary use (normally while sneaking).
+        #[must_use]
+        pub fn is_secondary_use_active(&self) -> bool {
+            self.host().event.player.is_secondary_use_active()
         }
         /// Whether the click is ignored.
         #[must_use]

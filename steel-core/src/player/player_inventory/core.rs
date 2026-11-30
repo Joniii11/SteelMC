@@ -44,7 +44,7 @@ impl PlayerInventory {
     /// inventory, and only when the edit succeeds. Slot writers preserve hand bookkeeping.
     pub fn try_edit_slots<E>(
         &mut self,
-        edit: impl FnOnce(&mut Self) -> Result<(), E>,
+        edit: impl FnOnce(&mut dyn Container) -> Result<(), E>,
     ) -> Result<(), E> {
         let mut staged = self.replacement_copy();
         edit(&mut staged)?;

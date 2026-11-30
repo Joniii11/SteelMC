@@ -24,6 +24,24 @@ use steel_registry::{
 };
 use steel_utils::{Identifier, types::GameType};
 
+pub(crate) fn set_armor_viewers(
+    server: &CoreServer,
+    id: PlayerId,
+    viewers: Option<&[crate::players::Uuid]>,
+) -> Result<(), String> {
+    let player = find(server, id)?;
+    let viewers = viewers.map(|ids| {
+        ids.iter()
+            .map(|id| uuid::Uuid::from_bytes(id.bytes))
+            .collect()
+    });
+    if player.get_world().set_armor_viewers(&player, viewers) {
+        Ok(())
+    } else {
+        Err("player is no longer tracked in this world".into())
+    }
+}
+
 /// Finds the online player with this exact session identity.
 pub(crate) fn find(server: &CoreServer, id: PlayerId) -> Result<Arc<Player>, String> {
     server
@@ -188,11 +206,10 @@ fn api_to_core_combat_profile(
     })
 }
 
-pub(crate) fn combat_profile(
-    server: &CoreServer,
-    id: PlayerId,
-) -> Result<CombatProfile, String> {
-    with_player(server, id, |p| core_to_api_combat_profile(p.combat_profile()))
+pub(crate) fn combat_profile(server: &CoreServer, id: PlayerId) -> Result<CombatProfile, String> {
+    with_player(server, id, |p| {
+        core_to_api_combat_profile(p.combat_profile())
+    })
 }
 
 pub(crate) fn set_combat_profile(

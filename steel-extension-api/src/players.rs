@@ -286,6 +286,22 @@ pub mod api {
             .into()
         }
 
+        /// Limits who can see this player's equipped armor within their current world.
+        /// `None` restores ordinary visibility. New trackers obey the same rule.
+        pub fn set_armor_viewers(
+            &self,
+            player: PlayerId,
+            viewers: StableOption<ApiVec<Uuid>>,
+        ) -> ApiResult<()> {
+            host::set_armor_viewers(
+                self.host(),
+                player,
+                viewers.as_ref().map(|ids| ids.as_slice()),
+            )
+            .map_err(ApiString::from)
+            .into()
+        }
+
         /// Teleports to a loaded world in the player's domain, firing the teleport event.
         pub fn teleport_to(&self, player: PlayerId, destination: Location) -> ApiResult<()> {
             host::teleport_to(self.host(), player, &destination)

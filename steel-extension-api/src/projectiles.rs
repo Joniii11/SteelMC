@@ -61,6 +61,7 @@ pub mod api {
         }
 
         /// Spawns primed TNT with the placing player as its owner.
+        /// The fuse must be in 1..=32767 ticks so it survives saving and loading.
         pub fn spawn_primed_tnt(
             &self,
             player: PlayerId,

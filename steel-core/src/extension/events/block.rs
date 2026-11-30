@@ -53,6 +53,24 @@ impl Event for BlockPlaceEvent {
     }
 }
 
+/// A filled bucket has resolved a valid destination and is about to empty there.
+pub struct BucketEmptyEvent {
+    /// Player using the bucket.
+    pub player: Arc<Player>,
+    /// Destination of the fluid, including waterlogging.
+    pub pos: BlockPos,
+    /// Fluid carried by the bucket.
+    pub fluid: steel_registry::fluid::FluidRef,
+    /// Keeps the bucket and the target unchanged.
+    pub cancelled: bool,
+}
+
+impl Event for BucketEmptyEvent {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled
+    }
+}
+
 /// Which click caused an interaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]

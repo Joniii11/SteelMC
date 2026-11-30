@@ -92,8 +92,12 @@ impl TntBlock {
         owner: Option<&dyn Entity>,
         fuse_ticks: i32,
     ) -> Result<i32, String> {
-        if !world.get_game_rule(&TNT_EXPLODES) || fuse_ticks <= 0 {
-            return Err("TNT needs a positive fuse and enabled explosions".into());
+        if !world.get_game_rule(&TNT_EXPLODES) {
+            return Err("TNT explosions are disabled".into());
+        }
+        // Entity persistence stores the remaining fuse as a signed short.
+        if !(1..=i32::from(i16::MAX)).contains(&fuse_ticks) {
+            return Err(format!("TNT fuse must be in 1..={} ticks", i16::MAX));
         }
         let entity = Self::primed_entity(world, pos, owner);
         let id = entity.id();

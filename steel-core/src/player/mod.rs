@@ -517,7 +517,8 @@ impl Player {
                 cancelled: false,
             },
         );
-        if event.is_some_and(|event| event.cancelled) {
+        if event.is_some_and(|event| event.cancelled || !self.inventory.lock().holds_use_item(hand))
+        {
             self.stop_using_item();
             return;
         }

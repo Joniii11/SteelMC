@@ -5,8 +5,9 @@ use crate::{
     events::{
         EntityInfo, EventPriority, Face, Hand, InteractAction, Location,
         api::{
-            BlockBreakEvent, BlockPlaceEvent, ChatEvent, CommandEvent, DamageEvent, DeathEvent,
-            InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent, TeleportEvent,
+            BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, ChatEvent, CommandEvent,
+            DamageEvent, DeathEvent, InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent,
+            TeleportEvent,
         },
     },
 };
@@ -18,10 +19,11 @@ use steel_core::{
     extension::{
         EventHandler, EventPriority as CorePriority,
         events::{
-            BlockBreakEvent as CoreBreak, BlockPlaceEvent as CorePlace, EntityDamageEvent,
-            EntityInfo as CoreEntityInfo, InteractAction as CoreAction, PlayerChatEvent,
-            PlayerCommandEvent, PlayerDeathEvent, PlayerInteractEvent, PlayerJoinEvent,
-            PlayerMoveEvent, PlayerPreLoginEvent, PlayerQuitEvent, PlayerTeleportEvent,
+            BlockBreakEvent as CoreBreak, BlockPlaceEvent as CorePlace,
+            BucketEmptyEvent as CoreBucketEmpty, EntityDamageEvent, EntityInfo as CoreEntityInfo,
+            InteractAction as CoreAction, PlayerChatEvent, PlayerCommandEvent, PlayerDeathEvent,
+            PlayerInteractEvent, PlayerJoinEvent, PlayerMoveEvent, PlayerPreLoginEvent,
+            PlayerQuitEvent, PlayerTeleportEvent,
         },
     },
     player::Player,
@@ -89,6 +91,7 @@ pub(crate) type QuitAccess<'a> = Access<'a, PlayerQuitEvent>;
 pub(crate) type ChatAccess<'a> = Access<'a, PlayerChatEvent>;
 pub(crate) type CommandAccess<'a> = Access<'a, PlayerCommandEvent>;
 pub(crate) type BreakAccess<'a> = Access<'a, CoreBreak>;
+pub(crate) type BucketEmptyAccess<'a> = Access<'a, CoreBucketEmpty>;
 pub(crate) type PlaceAccess<'a> = Access<'a, CorePlace>;
 pub(crate) type InteractAccess<'a> = Access<'a, PlayerInteractEvent>;
 pub(crate) struct DamageAccess<'a> {
@@ -253,6 +256,12 @@ player_handler!(QuitHandler, quit, PlayerQuitEvent, QuitEvent);
 player_handler!(ChatHandler, chat, PlayerChatEvent, ChatEvent);
 player_handler!(CommandHandler, command, PlayerCommandEvent, CommandEvent);
 player_handler!(BreakHandler, block_break, CoreBreak, BlockBreakEvent);
+player_handler!(
+    BucketEmptyHandler,
+    bucket_empty,
+    CoreBucketEmpty,
+    BucketEmptyEvent
+);
 player_handler!(PlaceHandler, block_place, CorePlace, BlockPlaceEvent);
 player_handler!(
     InteractHandler,
