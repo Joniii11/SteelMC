@@ -5,7 +5,7 @@ use std::{
     io, mem,
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -266,18 +266,15 @@ pub struct ChunkMap {
     light_updates_progress_notify: Notify,
     /// Radius-2 work-window gate for light-engine worksets.
     light_work_window_gate: Arc<LightWorkWindowGate>,
-    /// Number of top-level generation tasks currently running.
-    running_generation_tasks: AtomicUsize,
+    /// Owns the admitted drivers, including those waiting on a layer.
+    running_generation_tasks: SyncMutex<Vec<Arc<ChunkGenerationTask>>>,
     /// Wakes the generation refill loop when pending/running task state changes.
     generation_refill_notify: Notify,
-    /// Cancels the generation refill loop without cancelling active generation tasks.
-    generation_refill_cancel_token: CancellationToken,
     /// Fast shutdown flag for the generation refill loop.
     generation_refill_stopped: AtomicBool,
     /// Whether the notify-driven refill loop has been started for this map.
     generation_refill_started: AtomicBool,
-    /// Parent cancellation token for all generation tasks.
-    /// Child tokens are created per-task; cancelling this cancels everything.
+    /// Cancels this map's generation and any waiting area requests.
     pub cancel_token: CancellationToken,
 }
 
@@ -305,23 +302,6 @@ impl GenerationTaskPriority {
                 None => ChunkTicketLevel::MAX,
             },
         }
-    }
-}
-
-struct RunningGenerationTaskPermit {
-    chunk_map: Arc<ChunkMap>,
-    task: Arc<ChunkGenerationTask>,
-}
-
-impl Drop for RunningGenerationTaskPermit {
-    fn drop(&mut self) {
-        self.task
-            .center_holder()
-            .clear_generation_task_if_current(&self.task);
-        self.chunk_map
-            .running_generation_tasks
-            .fetch_sub(1, Ordering::AcqRel);
-        self.chunk_map.notify_generation_refill();
     }
 }
 
@@ -411,9 +391,8 @@ impl ChunkMap {
             light_updates: SyncMutex::new(LightUpdateState::default()),
             light_updates_progress_notify: Notify::new(),
             light_work_window_gate: Arc::new(LightWorkWindowGate::new()),
-            running_generation_tasks: AtomicUsize::new(0),
+            running_generation_tasks: SyncMutex::new(Vec::new()),
             generation_refill_notify: Notify::new(),
-            generation_refill_cancel_token: CancellationToken::new(),
             generation_refill_stopped: AtomicBool::new(false),
             generation_refill_started: AtomicBool::new(false),
             cancel_token: CancellationToken::new(),
@@ -434,8 +413,20 @@ impl ChunkMap {
         self.task_tracker.spawn_on(
             async move {
                 loop {
+                    if chunk_map.generation_refill_stopped.load(Ordering::Acquire)
+                        && chunk_map.running_generation_tasks.lock().is_empty()
+                    {
+                        break;
+                    }
                     tokio::select! {
-                        () = chunk_map.generation_refill_cancel_token.cancelled() => break,
+                        () = chunk_map.cancel_token.cancelled() => {
+                            chunk_map.stop_generation_refill_loop();
+                            let running = chunk_map.running_generation_tasks.lock().clone();
+                            for task in running {
+                                task.cancel();
+                            }
+                            break;
+                        }
                         () = chunk_map.generation_refill_notify.notified() => {
                             chunk_map.run_generation_tasks_b();
                         }
@@ -449,12 +440,13 @@ impl ChunkMap {
     /// Stops the generation refill loop and cancels work that has not started.
     /// Active generation tasks are left alone for the task tracker to drain.
     pub fn stop_generation_refill_loop(&self) {
-        self.generation_refill_stopped
-            .store(true, Ordering::Release);
-        self.generation_refill_cancel_token.cancel();
-        self.generation_refill_notify.notify_waiters();
-
-        let pending = mem::take(&mut *self.pending_generation_tasks.lock());
+        let pending = {
+            let mut pending = self.pending_generation_tasks.lock();
+            self.generation_refill_stopped
+                .store(true, Ordering::Release);
+            mem::take(&mut *pending)
+        };
+        self.notify_generation_refill();
         for task in pending {
             task.cancel();
             task.center_holder().clear_generation_task_if_current(&task);
@@ -465,7 +457,7 @@ impl ChunkMap {
         self.generation_refill_notify.notify_one();
     }
 
-    fn run_or_notify_generation_refill(&self) {
+    fn run_or_notify_generation_refill(self: &Arc<Self>) {
         if self.generation_refill_started.load(Ordering::Acquire) {
             self.notify_generation_refill();
         } else {

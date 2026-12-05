@@ -173,12 +173,11 @@ impl ChunkMap {
         pos: ChunkPos,
         cache_radius: i32,
     ) -> Result<(), RegionGenerationError> {
-        let chunk_map = Arc::clone(&self);
         let cache = Arc::new(StaticCache2D::create(
             pos.0.x,
             pos.0.y,
             cache_radius,
-            move |x, z| chunk_map.region_holder(ChunkPos::new(x, z)),
+            |x, z| self.region_holder(ChunkPos::new(x, z)),
         ));
         let holder = cache.get(pos.0.x, pos.0.y);
         let ready = holder.apply_step(step, &self, &cache, Arc::clone(&self.generation_pool));

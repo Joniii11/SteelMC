@@ -1,6 +1,8 @@
 use super::*;
 use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
+use crate::chunk::chunk_request::ChunkTicketKind;
 use crate::test_support::advance_test_game_time_to;
+use tokio::time::{sleep, timeout};
 
 #[test]
 fn ticket_changes_move_the_same_holder_only_at_boundary_commit() {
@@ -103,7 +105,6 @@ fn cancelled_generation_task_keeps_cached_holders_pinned_for_in_flight_steps() {
     init_vanilla_registry();
     let world_fixture = fresh_test_world("pending_generation_save_dependency");
     let world = &world_fixture.world;
-    world.chunk_map.stop_generation_refill_loop();
 
     let center_pos = ChunkPos::new(0, 0);
     let target_status = ChunkStatus::Biomes;
@@ -129,12 +130,12 @@ fn cancelled_generation_task_keeps_cached_holders_pinned_for_in_flight_steps() {
         }
     }
 
-    let center = world
-        .chunk_map
-        .chunks
-        .read_sync(&center_pos, |_, holder| Arc::clone(holder))
-        .expect("the center holder should be cached");
-    assert!(center.schedule_chunk_generation_task_b(target_status, &world.chunk_map));
+    assert!(
+        world
+            .chunk_map
+            .schedule_generation_task_b(target_status, center_pos)
+            .is_some()
+    );
     let in_flight_cache = {
         let pending = world.chunk_map.pending_generation_tasks.lock();
         assert_eq!(pending.len(), 1);
@@ -187,6 +188,79 @@ fn cancelled_generation_task_keeps_cached_holders_pinned_for_in_flight_steps() {
     );
 
     stop_chunk_tasks(world);
+}
+
+#[test]
+fn cancelling_light_wait_releases_generation_before_the_window_opens() {
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_test_world("cancel_parked_generation_light");
+    let map = &fixture.world.chunk_map;
+    let center = ChunkPos::new(0, 0);
+    let halo = GENERATION_PYRAMID
+        .get_step_to(ChunkStatus::Full)
+        .get_accumulated_radius_of(ChunkStatus::Empty) as i32;
+    let far = ChunkPos::new(2 * halo + 1, 0);
+    let gate = map.light_work_window_gate();
+    let blocker = gate
+        .try_reserve_centered(center)
+        .expect("the test should reserve the light window at the center");
+    let deadline = Duration::from_secs(10);
+    let poll_interval = Duration::from_millis(1);
+
+    map.chunk_runtime.block_on(async {
+        let full = map.request_chunk(center, ChunkStatus::Full, ChunkTicketKind::Command);
+        map.advance_scheduling();
+        let holder = map
+            .chunks
+            .read_sync(&center, |_, holder| Arc::clone(holder))
+            .expect("the Full ticket should install its center holder");
+        timeout(deadline, async {
+            while !gate.has_live_waiter(center) {
+                sleep(poll_interval).await;
+            }
+        })
+        .await
+        .expect("the center should register a waiter for its blocked light window");
+
+        let independent = map.request_chunk(far, ChunkStatus::Empty, ChunkTicketKind::Command);
+        map.advance_scheduling();
+        let far_holder = map
+            .chunks
+            .read_sync(&far, |_, holder| Arc::clone(holder))
+            .expect("the Empty ticket should install its center holder");
+        assert!(
+            timeout(deadline, far_holder.await_chunk(ChunkStatus::Empty))
+                .await
+                .expect("the only generation worker should advance other chunks")
+                .is_some()
+        );
+        assert_eq!(
+            holder.published_status(),
+            Some(ChunkStatus::InitializeLight)
+        );
+
+        drop(full);
+        drop(independent);
+        map.advance_scheduling();
+        assert!(holder.is_status_disallowed(ChunkStatus::Light));
+        timeout(deadline, async {
+            while !holder.is_ready_for_saving() {
+                sleep(poll_interval).await;
+            }
+        })
+        .await
+        .expect("revoking the ticket must release the parked driver's save pin");
+        assert!(!gate.has_live_waiter(center));
+
+        map.stop_generation_refill_loop();
+        map.task_tracker.close();
+        timeout(deadline, map.task_tracker.wait())
+            .await
+            .expect("cancellation must drain the generation task while its window is blocked");
+    });
+
+    drop(blocker);
 }
 
 #[test]

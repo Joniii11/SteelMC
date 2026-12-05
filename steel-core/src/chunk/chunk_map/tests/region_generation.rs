@@ -100,6 +100,7 @@ fn overworld(key: &'static str, threads: usize) -> GeneratedWorld {
     );
     let runtime = Arc::new(
         RuntimeBuilder::new_multi_thread()
+            .worker_threads(threads)
             .thread_stack_size(TEST_STACK_SIZE)
             .enable_all()
             .build()
@@ -264,8 +265,13 @@ fn region_generation_matches_ordered_ticket_generation() {
         let min = ChunkPos::new(-1, 2);
         let max = ChunkPos::new(1, 3);
 
-        let ticketed = overworld("ticketed", 4);
+        let ticketed = overworld("ticketed_one_worker", 1);
         let expected = generate_with_tickets(&ticketed.world, min, max);
+        let parallel = overworld("ticketed_four_workers", 4);
+        assert!(
+            expected == generate_with_tickets(&parallel.world, min, max),
+            "ordered ticket generation must agree with one and four workers"
+        );
         for threads in [1, 4] {
             let region = overworld("region", threads);
             let actual = generate_region(&region.world, min, max);
@@ -334,11 +340,21 @@ fn region_generation_rejects_unusable_requests() {
         panic!("a request lease should produce a receipt");
     };
     advance_until_receipt(chunk_map, added);
+    let holder = chunk_map
+        .chunks
+        .read_sync(&pos, |_, holder| Arc::clone(holder))
+        .expect("the request should install a holder");
     let Some(removed) = chunk_map.release_chunk_request_leases(&[pos], level) else {
         panic!("a request lease release should produce a receipt");
     };
     advance_until_receipt(chunk_map, removed);
-    assert!(chunk_map.chunks.is_empty() && chunk_map.unloading_chunks.contains_sync(&pos));
+    assert!(chunk_map.chunks.is_empty());
+    assert_eq!(
+        chunk_map
+            .unloading_chunks
+            .read_sync(&pos, |_, unloading| Arc::ptr_eq(unloading, &holder)),
+        Some(true)
+    );
     let unloading = chunk_map
         .chunk_runtime
         .block_on(chunk_map.generate_region(pos, pos));

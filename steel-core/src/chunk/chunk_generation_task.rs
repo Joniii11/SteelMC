@@ -1,44 +1,46 @@
 //! `ChunkGenerationTask` handles the generation process for chunks.
 use std::{
     cmp::max,
-    future::{Future, poll_fn},
-    io, mem,
+    future::Future,
+    io,
     pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    task::Poll,
 };
 
 use rayon::ThreadPool;
 use steel_utils::{ChunkPos, locks::SyncMutex};
-use tokio_util::sync::CancellationToken;
 
 use crate::chunk::{
-    chunk_holder::{ChunkHolder, ChunkSaveDependency},
+    chunk_holder::ChunkHolder,
     chunk_map::ChunkMap,
     chunk_pyramid::{GENERATION_PYRAMID, LOADING_PYRAMID},
     status::ChunkStatus,
 };
 
-/// A pre-filled 2D cache of elements, efficient for async creation.
+mod driver;
+
+pub(crate) use driver::GenerationDependency;
+use driver::{DriverState, GenerationLayer};
+
+/// A pre-filled 2D cache of elements.
 pub struct StaticCache2D<T> {
     min_x: i32,
     min_z: i32,
     size: i32,
     /// Cache stored in row-major order (Z-then-X).
     cache: Vec<T>,
-    /// Pins generation holders until the last user of this cache finishes.
-    save_dependencies: Option<Box<[ChunkSaveDependency]>>,
+    /// Releases the save pins through the existing entries before they are dropped.
+    release_save_dependencies: Option<fn(&[T])>,
 }
 
 impl<T> StaticCache2D<T> {
     /// Creates a `StaticCache2D` by populating it via a factory.
     pub fn create<F>(center_x: i32, center_z: i32, radius: i32, factory: F) -> Self
     where
-        F: Fn(i32, i32) -> T + Send + Sync + 'static,
-        T: Send + 'static,
+        F: Fn(i32, i32) -> T,
     {
         let size = radius * 2 + 1;
         let min_x = center_x - radius;
@@ -59,7 +61,7 @@ impl<T> StaticCache2D<T> {
             min_z,
             size,
             cache,
-            save_dependencies: None,
+            release_save_dependencies: None,
         }
     }
 
@@ -96,15 +98,31 @@ impl<T> StaticCache2D<T> {
     }
 }
 
+impl<T> Drop for StaticCache2D<T> {
+    fn drop(&mut self) {
+        if let Some(release) = self.release_save_dependencies {
+            release(&self.cache);
+        }
+    }
+}
+
 impl StaticCache2D<Arc<ChunkHolder>> {
-    fn pin_holders_for_generation(&mut self) {
-        self.save_dependencies = Some(
-            self.cache
-                .iter()
-                .map(ChunkHolder::add_save_dependency)
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        );
+    fn create_for_generation(
+        center_x: i32,
+        center_z: i32,
+        radius: i32,
+        factory: impl Fn(i32, i32) -> Arc<ChunkHolder>,
+    ) -> Self {
+        let mut cache = Self::create(center_x, center_z, radius, factory);
+        for holder in &cache.cache {
+            holder.retain_save_dependency();
+        }
+        cache.release_save_dependencies = Some(|holders| {
+            for holder in holders {
+                holder.release_save_dependency();
+            }
+        });
+        cache
     }
 }
 
@@ -137,14 +155,9 @@ pub struct ChunkGenerationTask {
     pub pos: ChunkPos,
     /// The target generation status.
     pub target_status: ChunkStatus,
-    /// The status scheduled for generation. Protected by a mutex for safe concurrent access.
-    pub scheduled_status: SyncMutex<Option<ChunkStatus>>,
-    /// Cancellation token — cancelled when this task should stop.
-    pub cancel_token: CancellationToken,
     /// Cheap cancellation flag for scheduler-side filtering.
     cancelled: AtomicBool,
-    /// Futures for neighbors. Protected by a mutex.
-    pub neighbor_ready: SyncMutex<Vec<NeighborReady>>,
+    driver: SyncMutex<DriverState>,
     /// Cache of required chunks.
     pub cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
     /// Holder for the chunk this task is targeting.
@@ -168,36 +181,32 @@ impl ChunkGenerationTask {
         target_status: ChunkStatus,
         chunk_map: Arc<ChunkMap>,
         thread_pool: Arc<ThreadPool>,
-        cancel_token: CancellationToken,
     ) -> Self {
         let worst_case_radius = GENERATION_PYRAMID
             .get_step_to(target_status)
             .accumulated_dependencies
             .get_radius_of(ChunkStatus::Empty) as i32;
 
-        let chunk_map_clone = Arc::clone(&chunk_map);
-        let mut cache = StaticCache2D::create(pos.0.x, pos.0.y, worst_case_radius, move |x, y| {
-            chunk_map_clone
-                .chunks
-                .read_sync(&ChunkPos::new(x, y), |_, chunk_holder| {
-                    Arc::clone(chunk_holder)
-                })
-                .expect(
-                    "update_chunk_level installs a holder for every position granted a \
+        let cache =
+            StaticCache2D::create_for_generation(pos.0.x, pos.0.y, worst_case_radius, |x, y| {
+                chunk_map
+                    .chunks
+                    .read_sync(&ChunkPos::new(x, y), |_, chunk_holder| {
+                        Arc::clone(chunk_holder)
+                    })
+                    .expect(
+                        "update_chunk_level installs a holder for every position granted a \
                      loading level before its neighbors can be scheduled",
-                )
-        });
-        cache.pin_holders_for_generation();
+                    )
+            });
         let center_holder = Arc::clone(cache.get(pos.0.x, pos.0.y));
 
         Self {
             chunk_map,
             pos,
             target_status,
-            scheduled_status: SyncMutex::new(None),
-            cancel_token,
             cancelled: AtomicBool::new(false),
-            neighbor_ready: SyncMutex::new(Vec::new()),
+            driver: SyncMutex::new(DriverState::Pending),
             cache: Arc::new(cache),
             center_holder,
             needs_generation: AtomicBool::new(true),
@@ -205,10 +214,10 @@ impl ChunkGenerationTask {
         }
     }
 
-    /// Cancels this task by triggering the cancellation token.
-    pub fn cancel(&self) {
+    /// Marks the task cancelled and wakes it if it is waiting on a layer.
+    pub fn cancel(self: &Arc<Self>) {
         if !self.cancelled.swap(true, Ordering::AcqRel) {
-            self.cancel_token.cancel();
+            self.wake_driver(None);
         }
     }
 
@@ -223,60 +232,45 @@ impl ChunkGenerationTask {
         &self.center_holder
     }
 
-    /// Schedules a chunk for a specific layer.
-    ///
-    /// # Panics
-    /// Panics if generation is required but not expected.
-    pub fn schedule_chunk_in_layer(
-        &self,
+    fn schedule_layer(
+        self: &Arc<Self>,
         status: ChunkStatus,
         needs_generation: bool,
-        chunk_holder: &Arc<ChunkHolder>,
-    ) -> bool {
-        let published_status = chunk_holder.published_status();
-
-        let generate;
-        if let Some(published_status) = published_status {
-            generate = status > published_status;
-        } else {
-            generate = true;
-        }
-
-        let pyramid = if generate {
-            &GENERATION_PYRAMID
-        } else {
-            &LOADING_PYRAMID
-        };
-
-        assert!(
-            !generate || needs_generation,
-            "Generation required but not expected for chunk load"
-        );
-
-        if let Some(future) = chunk_holder.apply_step(
-            pyramid.get_step_to(status),
-            &self.chunk_map,
-            &self.cache,
-            Arc::clone(&self.thread_pool),
-        ) {
-            self.neighbor_ready.lock().push(future);
-        } else {
-            self.cancel();
-        }
-
-        true
-    }
-
-    /// Schedules tasks for the current layer's neighbors.
-    pub fn schedule_layer(&self, status: ChunkStatus, needs_generation: bool) {
+        layer: &Arc<GenerationLayer>,
+    ) {
         let radius = self.get_radius_for_layer(status, needs_generation);
+        let skip_published = !matches!(status, ChunkStatus::Light | ChunkStatus::Full);
         // This for loop is inclusive, so if the radius is 0, we will only schedule the center chunk.
         for x in (self.pos.0.x - radius)..=(self.pos.0.x + radius) {
             for y in (self.pos.0.y - radius)..=(self.pos.0.y + radius) {
+                if self.is_cancelled() {
+                    return;
+                }
+
                 let chunk_holder = self.cache.get(x, y);
-                if self.is_cancelled()
-                    || !self.schedule_chunk_in_layer(status, needs_generation, chunk_holder)
-                {
+                let pyramid = if chunk_holder.has_published_status(status) {
+                    if skip_published {
+                        if chunk_holder.is_status_disallowed(status) {
+                            self.cancel();
+                            return;
+                        }
+                        continue;
+                    }
+                    LOADING_PYRAMID
+                } else {
+                    assert!(
+                        needs_generation,
+                        "Generation required but not expected for chunk load"
+                    );
+                    GENERATION_PYRAMID
+                };
+
+                if !chunk_holder.apply_generation_step(
+                    pyramid.get_step_to(status),
+                    self,
+                    layer.register_dependency(),
+                ) {
+                    self.cancel();
                     return;
                 }
             }
@@ -299,28 +293,35 @@ impl ChunkGenerationTask {
     ///
     /// # Panics
     /// Panics if the schedule is invalid.
-    pub fn schedule_next_layer(&self) {
-        let status_to_schedule = if self.scheduled_status.lock().is_none() {
-            ChunkStatus::Empty
-        } else if !self.needs_generation.load(Ordering::Relaxed)
-            && *self.scheduled_status.lock() == Some(ChunkStatus::Empty)
-            && !self.can_load_without_generation()
-        {
-            self.needs_generation.store(true, Ordering::Relaxed);
-            ChunkStatus::Empty
-        } else {
-            self.scheduled_status
-                .lock()
-                .expect("Scheduled status missing")
-                .next()
-                .expect("Next status missing")
+    fn schedule_next_layer(
+        self: &Arc<Self>,
+        scheduled_status: Option<ChunkStatus>,
+        layer: &Arc<GenerationLayer>,
+    ) -> ChunkStatus {
+        let status_to_schedule = match scheduled_status {
+            None => ChunkStatus::Empty,
+            Some(ChunkStatus::Empty)
+                if !self.needs_generation.load(Ordering::Relaxed)
+                    && !self.can_load_without_generation() =>
+            {
+                self.needs_generation.store(true, Ordering::Relaxed);
+                ChunkStatus::Empty
+            }
+            Some(status) => {
+                let Some(next) = status.next() else {
+                    panic!("No next generation status after {status:?}");
+                };
+
+                next
+            }
         };
 
         self.schedule_layer(
             status_to_schedule,
             self.needs_generation.load(Ordering::Relaxed),
+            layer,
         );
-        self.scheduled_status.lock().replace(status_to_schedule);
+        status_to_schedule
     }
 
     fn can_load_without_generation(&self) -> bool {
@@ -357,67 +358,52 @@ impl ChunkGenerationTask {
             false
         }
     }
+}
 
-    /// Runs the generation task loop.
-    pub async fn run(self: Arc<Self>) {
-        loop {
-            let result = tokio::select! {
-                () = self.cancel_token.cancelled() => break,
-                result = self.wait_for_scheduled_layers() => result,
-            };
-            if let Err(error) = result {
-                self.center_holder
-                    .record_generation_load_error(&self, error);
-                break;
-            }
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
 
-            if *self.scheduled_status.lock() == Some(self.target_status) {
-                break;
-            }
+    use super::{ChunkGenerationTask, ChunkPos, ChunkStatus, GenerationLayer};
+    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
-            self.schedule_next_layer();
-        }
-    }
+    #[test]
+    fn published_dependency_observes_ticket_permission() {
+        let fixture = fresh_test_world("published_generation_dependency");
+        let chunk_map = &fixture.world.chunk_map;
+        chunk_map.stop_generation_refill_loop();
+        let pos = ChunkPos::new(0, 0);
+        let holder = insert_ready_full_chunk(&fixture.world, pos);
+        let task = Arc::new(ChunkGenerationTask::new(
+            pos,
+            ChunkStatus::Empty,
+            Arc::clone(chunk_map),
+            Arc::clone(&chunk_map.generation_pool),
+        ));
+        let layer = GenerationLayer::new(
+            Arc::downgrade(&task),
+            Arc::new(chunk_map.task_tracker.token()),
+        );
+        task.schedule_layer(ChunkStatus::Empty, true, &layer);
+        assert!(
+            layer.has_no_dependencies(),
+            "published status needs no waiter"
+        );
+        assert!(!task.is_cancelled());
 
-    /// Waits for scheduled neighbor tasks, returning a storage error as soon as one fails.
-    pub async fn wait_for_scheduled_layers(&self) -> Result<(), Arc<io::Error>> {
-        // Collect all futures first to avoid locking the mutex during await
-        let mut futures: Vec<_> = {
-            let mut lock = self.neighbor_ready.lock();
-            mem::take(&mut *lock)
-        };
+        holder.update_highest_allowed_status(None);
+        task.schedule_layer(ChunkStatus::Empty, true, &layer);
+        assert!(
+            task.is_cancelled(),
+            "revoked dependency must cancel the task"
+        );
+        assert!(layer.has_no_dependencies());
 
-        if futures.is_empty() {
-            return Ok(());
-        }
-
-        let mut failed = false;
-        poll_fn(|cx| {
-            let mut index = 0;
-            while index < futures.len() {
-                match futures[index].as_mut().poll(cx) {
-                    Poll::Ready(Err(ChunkStepError::Load(error))) => {
-                        return Poll::Ready(Err(error));
-                    }
-                    Poll::Ready(result) => {
-                        failed |= result.is_err();
-                        drop(futures.swap_remove(index));
-                    }
-                    Poll::Pending => index += 1,
-                }
-            }
-
-            if futures.is_empty() {
-                Poll::Ready(Ok(()))
-            } else {
-                Poll::Pending
-            }
-        })
-        .await?;
-
-        if failed {
-            self.cancel();
-        }
-        Ok(())
+        drop(layer);
+        chunk_map.stop_generation_refill_loop();
+        chunk_map.task_tracker.close();
+        chunk_map
+            .chunk_runtime
+            .block_on(chunk_map.task_tracker.wait());
     }
 }

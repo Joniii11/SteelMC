@@ -149,7 +149,7 @@ pub use storage::{
     ChunkLightData, ChunkLightEmptinessMapLengthError, ChunkLightLayerStorage, LightSection,
     LightSectionData,
 };
-pub(crate) use work_gate::{LightWorkWindowGate, LightWorkWindowReservation};
+pub(crate) use work_gate::{LightWorkWaiter, LightWorkWindowGate, LightWorkWindowReservation};
 pub use workset::{
     LightChunkReadCache, LightLayerEdit, LightSectionReadCache, LightWorkset,
     LightWorksetSetupError,

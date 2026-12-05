@@ -152,7 +152,8 @@ fn revival_during_save_preparation_keeps_the_generation_neighborhood_complete() 
     // Before the fix the pinned position was a hole in `chunks` and this panicked.
     let task = world
         .chunk_map
-        .schedule_generation_task_b(target_status, neighbor);
+        .schedule_generation_task_b(target_status, neighbor)
+        .expect("the running chunk map should accept the task");
     assert!(Arc::ptr_eq(task.cache.get(pinned.0.x, pinned.0.y), &holder));
 
     task.cancel();

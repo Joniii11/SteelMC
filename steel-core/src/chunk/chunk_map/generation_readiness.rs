@@ -2,9 +2,9 @@ use super::{
     Arc, ChunkGenerationTask, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkTicketLevel,
     FullNeighborhoodCounts, FullNeighborhoodError, FullNeighborhoodIndex, FullPublication,
     FxHashMap, GENERATION_THREAD_MULTIPLE, GenerationTaskPriority, Instant, LoadLevelChange,
-    Ordering, PackedChunkPos, PostProcessGenerationError, ReadinessReconcileResult,
-    RunningGenerationTaskPermit, TickableChunk, TickingChunkSnapshot, TickingReadiness,
-    TickingReadinessCandidate, instrument, is_block_ticking, is_entity_ticking, is_full,
+    Ordering, PackedChunkPos, PostProcessGenerationError, ReadinessReconcileResult, TickableChunk,
+    TickingChunkSnapshot, TickingReadiness, TickingReadinessCandidate, instrument,
+    is_block_ticking, is_entity_ticking, is_full,
 };
 
 impl ChunkMap {
@@ -15,27 +15,40 @@ impl ChunkMap {
         self: &Arc<Self>,
         target_status: ChunkStatus,
         pos: ChunkPos,
-    ) -> Arc<ChunkGenerationTask> {
+    ) -> Option<Arc<ChunkGenerationTask>> {
+        if self.generation_refill_stopped.load(Ordering::Acquire)
+            || self.cancel_token.is_cancelled()
+        {
+            return None;
+        }
         let task = Arc::new(ChunkGenerationTask::new(
             pos,
             target_status,
             Arc::clone(self),
             Arc::clone(&self.generation_pool),
-            self.cancel_token.child_token(),
         ));
-        self.pending_generation_tasks.lock().push(Arc::clone(&task));
-        task
+        let mut pending = self.pending_generation_tasks.lock();
+        if self.generation_refill_stopped.load(Ordering::Acquire)
+            || self.cancel_token.is_cancelled()
+        {
+            return None;
+        }
+        pending.push(Arc::clone(&task));
+        Some(task)
     }
 
     /// Runs queued generation tasks.
     #[instrument(level = "trace", skip(self))]
-    pub fn run_generation_tasks_b(&self) {
+    pub fn run_generation_tasks_b(self: &Arc<Self>) {
         if self.generation_refill_stopped.load(Ordering::Acquire) {
             return;
         }
 
         let mut pending = self.pending_generation_tasks.lock();
-        if pending.is_empty() {
+        if pending.is_empty()
+            || self.generation_refill_stopped.load(Ordering::Acquire)
+            || self.cancel_token.is_cancelled()
+        {
             return;
         }
 
@@ -44,7 +57,8 @@ impl ChunkMap {
             return;
         }
 
-        let running_tasks = self.running_generation_tasks.load(Ordering::Acquire);
+        let mut running = self.running_generation_tasks.lock();
+        let running_tasks = running.len();
         let max_running_tasks = self.max_running_generation_tasks();
         let available_slots = max_running_tasks.saturating_sub(running_tasks);
         if available_slots == 0 {
@@ -70,23 +84,32 @@ impl ChunkMap {
             "Running generation tasks"
         );
         let tasks = pending.drain(..task_count).collect::<Vec<_>>();
-        self.running_generation_tasks
-            .fetch_add(tasks.len(), Ordering::AcqRel);
+        if !self.generation_refill_started.load(Ordering::Acquire) {
+            self.start_generation_refill_loop();
+        }
+        // Establish tracked ownership before stop can acquire the pending lock.
+        for task in &tasks {
+            task.admit(self.task_tracker.token());
+            running.push(Arc::clone(task));
+        }
+        drop(running);
         drop(pending); // Release lock before spawning
 
         for task in tasks {
-            let permit = RunningGenerationTaskPermit {
-                chunk_map: Arc::clone(&task.chunk_map),
-                task: Arc::clone(&task),
-            };
-            self.task_tracker.spawn_on(
-                async move {
-                    let _permit = permit;
-                    task.run().await;
-                },
-                self.chunk_runtime.handle(),
-            );
+            task.enqueue_driver();
         }
+    }
+
+    pub(crate) fn finish_generation_task(&self, task: &Arc<ChunkGenerationTask>) {
+        task.center_holder().clear_generation_task_if_current(task);
+        {
+            let mut running = self.running_generation_tasks.lock();
+            let Some(index) = running.iter().position(|active| Arc::ptr_eq(active, task)) else {
+                unreachable!("only admitted generation tasks can finish");
+            };
+            running.swap_remove(index);
+        }
+        self.notify_generation_refill();
     }
 
     pub(super) fn max_running_generation_tasks(&self) -> usize {
