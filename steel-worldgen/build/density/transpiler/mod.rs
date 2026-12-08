@@ -37,6 +37,7 @@ use quote::quote;
 use crate::density::DensityFunction;
 
 mod analyze;
+mod blended_corner_prefix;
 mod bounds;
 mod codegen_expr;
 mod codegen_functions;

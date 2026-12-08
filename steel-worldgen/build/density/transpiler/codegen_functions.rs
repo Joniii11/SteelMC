@@ -13,6 +13,7 @@ use quote::{format_ident, quote};
 use crate::density::DensityFunction;
 
 use super::TranspilerInput;
+use super::blended_corner_prefix::unread_blended_from_y;
 use super::context::TranspileContext;
 use super::graph::{
     collect_interpolated_inners, is_flat_cached, same_corner_sampler, unwrap_markers,
@@ -246,6 +247,16 @@ impl TranspileContext {
 
         let total_count = corner_samplers.len();
         let total_count_lit = Literal::usize_unsuffixed(total_count);
+        let unread_blended_from =
+            unread_blended_from_y(corner_samplers.iter().copied(), &input.registry).map_or_else(
+                || quote! { None },
+                |y| {
+                    let y = Literal::i32_unsuffixed(y);
+                    quote! { Some(#y) }
+                },
+            );
+        let proven_cell_width = Literal::i32_unsuffixed(input.cell_width);
+        let proven_cell_height = Literal::i32_unsuffixed(input.cell_height);
 
         // Phase 2: Generate fill_cell_corner_densities with all channels.
         self.fill_mode = true;
@@ -369,6 +380,11 @@ impl TranspileContext {
         quote! {
             /// Total number of distinct interpolation channels across all router entries.
             pub const INTERPOLATED_COUNT: usize = #total_count_lit;
+
+            // Certificate for these exact corner samplers and codegen forms.
+            const BLENDED_CORNER_UNREAD_FROM_Y: Option<i32> = #unread_blended_from;
+            const BLENDED_CORNER_PROVEN_CELL_WIDTH: i32 = #proven_cell_width;
+            const BLENDED_CORNER_PROVEN_CELL_HEIGHT: i32 = #proven_cell_height;
 
             /// Whether vein functions have interpolation channels.
             pub const VEIN_INTERP_ENABLED: bool = #has_vein_interp_tok;

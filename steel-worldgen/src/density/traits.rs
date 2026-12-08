@@ -191,6 +191,22 @@ pub trait DimensionNoises: Sized + Send + Sync {
         out.fill(0.0);
     }
 
+    /// Optional raw producer prefix for this exact complete corner lattice.
+    ///
+    /// `interpolated_count` is the count already stored by `NoiseChunk`. Default
+    /// implementations retain the complete request and make no other calls.
+    /// An override must prove unchanged retained raw bits and every complete
+    /// scalar/SIMD corner-channel result with any initialized omitted raw values,
+    /// preserve original producer/consumer batches, and omit no observable sampler
+    /// effects (including RNG/state). This is an explicit local opt-in contract;
+    /// it imposes no purity requirement on existing custom implementations.
+    fn blended_noise_corner_prefix_len(
+        _block_ys: &[i32],
+        _interpolated_count: usize,
+    ) -> Option<usize> {
+        None
+    }
+
     /// Evaluate the inner functions of all `Interpolated` markers at a cell corner.
     ///
     /// `out` must have length [`interpolated_count()`]. Each element receives

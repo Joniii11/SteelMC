@@ -1014,6 +1014,51 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
     let noises_struct = Ident::new(&format!("{prefix}Noises"), Span::call_site());
     let cache_struct = Ident::new(&format!("{prefix}ColumnCache"), Span::call_site());
 
+    // First source PoC: only the built-in Overworld opts in. Other generated
+    // dimensions and all pre-existing custom implementations retain the default.
+    let blended_corner_prefix = if dimension == "overworld" {
+        quote! {
+            #[inline]
+            fn blended_noise_corner_prefix_len(
+                block_ys: &[i32],
+                interpolated_count: usize,
+            ) -> Option<usize> {
+                use steel_worldgen::density::NoiseSettings;
+
+                if !cfg!(all(target_arch = "x86_64", target_feature = "avx2", not(target_feature = "avx512f")))
+                    || interpolated_count != INTERPOLATED_COUNT
+                    || Self::Settings::CELL_WIDTH != BLENDED_CORNER_PROVEN_CELL_WIDTH
+                    || Self::Settings::CELL_HEIGHT != BLENDED_CORNER_PROVEN_CELL_HEIGHT
+                    || Self::Settings::CELL_HEIGHT <= 0
+                    || Self::Settings::HEIGHT < 0
+                    || steel_utils::SIMD_BATCH != 8
+                {
+                    return None;
+                }
+                let unread_from = BLENDED_CORNER_UNREAD_FROM_Y?;
+                let height = Self::Settings::CELL_HEIGHT;
+                let count = usize::try_from(Self::Settings::HEIGHT / height).ok()?.checked_add(1)?;
+                if block_ys.len() != count {
+                    return None;
+                }
+                let first_cell = Self::Settings::MIN_Y.div_euclid(height);
+                for (index, &y) in block_ys.iter().enumerate() {
+                    let expected = (i64::from(first_cell) + i64::try_from(index).ok()?) * i64::from(height);
+                    if i32::try_from(expected).ok()? != y {
+                        return None;
+                    }
+                }
+                let first_unread = block_ys.iter().position(|&y| y >= unread_from)?;
+                // Keep the original N8 consumers and N4 producer batches intact.
+                let batch = steel_utils::SIMD_BATCH;
+                let prefix = first_unread.checked_add(batch - 1)? / batch * batch;
+                (prefix > 0 && prefix < count && prefix % 4 == 0).then_some(prefix)
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
+
     let material_rule = surface_rule(&settings);
     let mut material_ore_veins = Vec::new();
     if let Some(rule) = material_rule.as_ref() {
@@ -1416,6 +1461,8 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             fn final_density_nonpositive_channels() -> Option<&'static [usize]> {
                 FINAL_DENSITY_NONPOSITIVE_CHANNELS
             }
+
+            #blended_corner_prefix
 
             #[inline]
             fn compute_noise_column(&self, x: i32, block_ys: &[i32], z: i32, out: &mut [f32]) {

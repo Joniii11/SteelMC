@@ -147,6 +147,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         cell_x: i32,
         block_ys: &[i32],
         blended_column: &mut [f32],
+        blended_prefix_len: usize,
         interp_count: usize,
         corners_y: usize,
         cell_count_xz: usize,
@@ -190,8 +191,14 @@ impl<N: DimensionNoises> NoiseChunk<N> {
             // Ensure column cache for this (x, z)
             cache.ensure(block_x, block_z, noises);
 
-            // SIMD-batch blended noise for the entire Y column.
-            noises.compute_noise_column(block_x, block_ys, block_z, blended_column);
+            // Only the producer may shorten its request. Keep the initialized
+            // scratch and every complete consumer/store row at their full length.
+            noises.compute_noise_column(
+                block_x,
+                &block_ys[..blended_prefix_len],
+                block_z,
+                &mut blended_column[..blended_prefix_len],
+            );
 
             let (y_batches, y_tail) = block_ys.as_chunks::<SIMD_BATCH>();
             let (blended_batches, blended_tail) = blended_column.as_chunks::<SIMD_BATCH>();
@@ -299,6 +306,9 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         // and add coordination + cache-clone overhead with no spare cores to use.
         let n_slices = cell_count_xz + 1;
         let mut local_blended = vec![0.0_f32; corners_y];
+        let blended_prefix_len = N::blended_noise_corner_prefix_len(block_ys, interp_count)
+            .filter(|&len| len > 0 && len < corners_y && len % SIMD_BATCH == 0)
+            .unwrap_or(corners_y);
         for (cx_off, slice) in self.slices[..n_slices].iter_mut().enumerate() {
             let cell_x = first_cell_x + cx_off as i32;
             Self::fill_slice_into(
@@ -306,6 +316,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                 cell_x,
                 block_ys,
                 &mut local_blended,
+                blended_prefix_len,
                 interp_count,
                 corners_y,
                 cell_count_xz,
