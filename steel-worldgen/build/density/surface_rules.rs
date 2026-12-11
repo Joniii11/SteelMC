@@ -473,7 +473,7 @@ impl SurfaceRuleTranspiler {
     /// Emit the rule as a `PartialSurfaceRule`, keeping only conditions
     /// decidable from Y and biome below the preliminary surface. Must run after
     /// [`Self::transpile_rule`], whose block and biome-set indices it reuses.
-    fn partial_rule(&self, rule: &SurfaceRuleJson) -> TokenStream {
+    fn partial_rule(&self, rule: &SurfaceRuleJson, ore_index: &mut usize) -> TokenStream {
         let path = quote! { steel_worldgen::surface_partial::PartialSurfaceRule };
         match rule {
             SurfaceRuleJson::Block { result_state } => {
@@ -484,15 +484,22 @@ impl SurfaceRuleTranspiler {
                 quote! { #path::Block(#index) }
             }
             SurfaceRuleJson::Sequence { sequence } => {
-                let rules = sequence.iter().map(|rule| self.partial_rule(rule));
+                let rules = sequence
+                    .iter()
+                    .map(|rule| self.partial_rule(rule, ore_index));
                 quote! { #path::Sequence(&[#(#rules),*]) }
             }
             SurfaceRuleJson::Condition { if_true, then_run } => {
                 let condition = self.partial_condition(if_true);
-                let then_run = self.partial_rule(then_run);
+                let then_run = self.partial_rule(then_run, ore_index);
                 quote! { #path::Condition(#condition, &#then_run) }
             }
-            SurfaceRuleJson::OreVein(_) | SurfaceRuleJson::Bandlands {} => quote! { #path::Opaque },
+            SurfaceRuleJson::OreVein(_) => {
+                let index = *ore_index;
+                *ore_index += 1;
+                quote! { #path::OreVein(#index) }
+            }
+            SurfaceRuleJson::Bandlands {} => quote! { #path::Opaque },
         }
     }
 
@@ -603,7 +610,7 @@ pub fn generate_surface_rule_function(
     let uses_preliminary_surface = rule_uses_preliminary_surface(rule);
     let mut transpiler = SurfaceRuleTranspiler::new(min_y, height, uses_preliminary_surface);
     let body = transpiler.transpile_rule(rule);
-    let partial_rule = transpiler.partial_rule(rule);
+    let partial_rule = transpiler.partial_rule(rule, &mut 0);
 
     let func = quote! {
         /// Apply this dimension's surface rule at the current context position.

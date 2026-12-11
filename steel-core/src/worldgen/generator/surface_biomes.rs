@@ -7,14 +7,14 @@ use steel_registry::REGISTRY;
 use steel_registry::biome::TemperatureModifier;
 use steel_worldgen::density::{DimensionNoises, NoiseSettings};
 use steel_worldgen::surface::SurfaceBiomeProvider;
-use steel_worldgen::surface_partial::PartialSurfaceOutcome;
+use steel_worldgen::surface_partial::PartialSurfacePlan;
 
 use super::vanilla::{get_fiddle, lcg_next};
 
 /// partition of biome ids into classes
 pub(super) struct SurfaceBiomeClasses {
     class_of: Box<[u16]>,
-    below_preliminary: Box<[PartialSurfaceOutcome]>,
+    below_preliminary: Box<[PartialSurfacePlan]>,
     min_y: i32,
     height: i32,
 }
@@ -59,7 +59,7 @@ impl SurfaceBiomeClasses {
             let rule = N::surface_rule_below_preliminary_surface();
             class_masks
                 .iter()
-                .flat_map(|&mask| (min_y..min_y + height).map(move |y| rule.resolve(y, mask)))
+                .flat_map(|&mask| (min_y..min_y + height).map(move |y| rule.plan(y, mask)))
                 .collect()
         } else {
             Box::default()
@@ -77,12 +77,12 @@ impl SurfaceBiomeClasses {
         self.class_of.get(usize::from(biome_id)).copied()
     }
 
-    fn below_preliminary_outcome(&self, class: u16, block_y: i32) -> PartialSurfaceOutcome {
+    fn below_preliminary_plan(&self, class: u16, block_y: i32) -> PartialSurfacePlan {
         let index = usize::from(class) * self.height as usize + (block_y - self.min_y) as usize;
         self.below_preliminary
             .get(index)
             .copied()
-            .unwrap_or(PartialSurfaceOutcome::Evaluate)
+            .unwrap_or(PartialSurfacePlan::EVALUATE)
     }
 }
 
@@ -385,13 +385,13 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
     }
 
     /// resolve below the preliminary surface using y and a shared biome class
-    pub(super) fn below_preliminary_outcome(&mut self, block_y: i32) -> PartialSurfaceOutcome {
+    pub(super) fn below_preliminary_plan(&mut self, block_y: i32) -> PartialSurfacePlan {
         let Some(classes) = self.quarts.classes else {
-            return PartialSurfaceOutcome::Evaluate;
+            return PartialSurfacePlan::EVALUATE;
         };
         self.uniform_group_biome(block_y)
-            .map_or(PartialSurfaceOutcome::Evaluate, |biome| {
-                classes.below_preliminary_outcome(biome.class, block_y)
+            .map_or(PartialSurfacePlan::EVALUATE, |biome| {
+                classes.below_preliminary_plan(biome.class, block_y)
             })
     }
 

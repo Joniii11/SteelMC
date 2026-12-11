@@ -1514,6 +1514,11 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
                 #material_ore_vein_values_body
             }
 
+            fn prefilled_material_can_place(values: &[f32]) -> bool {
+                // The generated evaluator returns None immediately for each nonpositive density.
+                !values.chunks_exact(2).all(|pair| pair[0] <= 0.0)
+            }
+
             fn fill_prefilled_material_ore_vein_results(
                 &self,
                 cache: &mut Self::ColumnCache,

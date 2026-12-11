@@ -30,7 +30,7 @@ use steel_worldgen::structure::GenerationContext;
 use steel_worldgen::surface::{
     SurfaceBiomeProvider, SurfaceConditionNoiseCache, SurfaceRuleContext,
 };
-use steel_worldgen::surface_partial::PartialSurfaceOutcome;
+use steel_worldgen::surface_partial::{PartialSurfaceOutcome, PartialSurfacePlan};
 
 use crate::chunk::Chunk;
 use crate::chunk::heightmap::{Heightmap, HeightmapType};
@@ -851,19 +851,42 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
 
                     stone_depth_above += 1;
 
-                    // Below the preliminary surface the rule is mostly
-                    // decided by Y and biome class; run it only when not.
-                    let outcome = if y < min_surface_level && preliminary_surface_corners.is_some()
-                    {
+                    let plan = if y < min_surface_level && preliminary_surface_corners.is_some() {
                         biome_col
                             .as_mut()
-                            .map_or(PartialSurfaceOutcome::Evaluate, |col| {
-                                col.below_preliminary_outcome(y)
+                            .map_or(PartialSurfacePlan::EVALUATE, |col| {
+                                col.below_preliminary_plan(y)
                             })
                     } else {
-                        PartialSurfaceOutcome::Evaluate
+                        PartialSurfacePlan::EVALUATE
                     };
-                    match outcome {
+                    material_ore_vein_results.clear();
+                    if (plan.ore_mask != 0 || plan.fallback == PartialSurfaceOutcome::Evaluate)
+                        && let Some(ore_veinifier) = &self.ore_veinifier
+                    {
+                        let offset = relative_y * material_ore_vein_value_count;
+                        if let Some(values) =
+                            material_column.get(offset..offset + material_ore_vein_value_count)
+                            && N::prefilled_material_can_place(values)
+                        {
+                            material_ore_vein_results.resize(material_ore_vein_count, None);
+                            N::fill_prefilled_material_ore_vein_results(
+                                &self.noises,
+                                &mut material_cache,
+                                ore_veinifier,
+                                values,
+                                block_x,
+                                y,
+                                block_z,
+                                &mut material_ore_vein_results,
+                            );
+                            if let Some(state) = plan.first_ore(&material_ore_vein_results) {
+                                pending_writes.push((relative_y, state));
+                                continue;
+                            }
+                        }
+                    }
+                    match plan.fallback {
                         PartialSurfaceOutcome::Keep => continue,
                         PartialSurfaceOutcome::Place(index) => {
                             pending_writes.push((relative_y, surface_rule_block_states[index]));
@@ -879,26 +902,6 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         &mut next_ceiling_stone_y,
                         needs_material_lookup,
                     );
-
-                    material_ore_vein_results.clear();
-                    material_ore_vein_results.resize(material_ore_vein_count, None);
-                    if let Some(ore_veinifier) = &self.ore_veinifier {
-                        let offset = relative_y * material_ore_vein_value_count;
-                        if let Some(values) =
-                            material_column.get(offset..offset + material_ore_vein_value_count)
-                        {
-                            N::fill_prefilled_material_ore_vein_results(
-                                &self.noises,
-                                &mut material_cache,
-                                ore_veinifier,
-                                values,
-                                block_x,
-                                y,
-                                block_z,
-                                &mut material_ore_vein_results,
-                            );
-                        }
-                    }
 
                     let eager_biome_id = if surface_rule_uses_biome && !lazy_surface_rule_biome {
                         biome_col

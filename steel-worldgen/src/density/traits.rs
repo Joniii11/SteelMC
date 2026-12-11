@@ -325,6 +325,14 @@ pub trait DimensionNoises: Sized + Send + Sync {
         out: &mut [f32],
     );
 
+    /// Whether these prefilled values can produce a material result.
+    ///
+    /// The default allows custom evaluators to inspect all values.
+    #[must_use]
+    fn prefilled_material_can_place(_values: &[f32]) -> bool {
+        true
+    }
+
     /// Evaluates each ore-vein node from this dimension's material rule using
     /// density/richness values prefilled for this exact block position.
     ///
