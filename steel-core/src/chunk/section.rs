@@ -933,7 +933,11 @@ impl ChunkSection {
         mut counts_for_state: impl FnMut(BlockStateId) -> BlockStateSectionCounts,
     ) {
         self.states.finalize_building();
-        let stable_air_occupancy = StableAirOccupancy::from_palette(&self.states);
+        // Tracked setters maintain a known certificate. Raw generation and
+        // arbitrary mutable access invalidate it before changing the palette.
+        if matches!(self.stable_air_occupancy, StableAirOccupancy::Unknown) {
+            self.stable_air_occupancy = StableAirOccupancy::from_palette(&self.states);
+        }
 
         let mut non_empty: u16 = 0;
         let mut fluid: u16 = 0;
@@ -972,7 +976,6 @@ impl ChunkSection {
         self.fluid_count = fluid;
         self.ticking_block_count = ticking_blocks;
         self.ticking_fluid_count = ticking_fluids;
-        self.stable_air_occupancy = stable_air_occupancy;
     }
 
     const fn accumulate_counter_traits(
