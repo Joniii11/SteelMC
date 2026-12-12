@@ -491,24 +491,54 @@ impl<N: DimensionNoises> NoiseChunk<N> {
 
                 let cell_min_x = (self.first_cell_x + cell_x_idx as i32) * cell_width;
                 let cell_min_z = (self.first_cell_z + cell_z_idx as i32) * cell_width;
-                for (cell_y_idx, air) in air_cells.iter_mut().enumerate() {
+                let can_skip_air = |cell_y_idx: usize| {
                     let cell_min_world_y = (self.cell_min_y + cell_y_idx as i32) * cell_height;
-                    *air = air_channels.is_some_and(|channels| {
-                        cell_min_world_y >= unsampled_air_min_y
-                            && !beardifier.is_some_and(|beard| {
-                                beard.may_affect(
-                                    IVec3::new(cell_min_x, cell_min_world_y, cell_min_z),
-                                    IVec3::new(
-                                        cell_min_x + cell_width - 1,
-                                        cell_min_world_y + cell_height - 1,
-                                        cell_min_z + cell_width - 1,
-                                    ),
-                                )
+                    cell_min_world_y >= unsampled_air_min_y
+                        && !beardifier.is_some_and(|beard| {
+                            beard.may_affect(
+                                IVec3::new(cell_min_x, cell_min_world_y, cell_min_z),
+                                IVec3::new(
+                                    cell_min_x + cell_width - 1,
+                                    cell_min_world_y + cell_height - 1,
+                                    cell_min_z + cell_width - 1,
+                                ),
+                            )
+                        })
+                };
+                let corner_indices = |cell_y_idx: usize, channel: usize| {
+                    let i0 = (z0_base + cell_y_idx) * MAX_INTERP + channel;
+                    let i1 = (z1_base + cell_y_idx) * MAX_INTERP + channel;
+                    [i0, i0 + MAX_INTERP, i1, i1 + MAX_INTERP]
+                };
+
+                let mut live_cells = cell_count_y;
+                if solid_geometry && let Some(channels) = air_channels {
+                    let safe = -super::solid_sections::LIMIT..=-super::solid_sections::MARGIN;
+                    // The same rounding margin used to certify solid cells proves
+                    // these channels remain negative throughout a 4×4×8 air cell.
+                    while live_cells > 0 {
+                        let top = live_cells - 1;
+                        if !can_skip_air(top)
+                            || !channels.iter().all(|&channel| {
+                                corner_indices(top, channel)
+                                    .into_iter()
+                                    .all(|i| safe.contains(&s0[i]) && safe.contains(&s1[i]))
                             })
-                            && channels.iter().all(|&ch| {
-                                let i0 = (z0_base + cell_y_idx) * MAX_INTERP + ch;
-                                let i1 = (z1_base + cell_y_idx) * MAX_INTERP + ch;
-                                [i0, i0 + MAX_INTERP, i1, i1 + MAX_INTERP]
+                        {
+                            break;
+                        }
+                        live_cells -= 1;
+                    }
+                }
+                if live_cells == 0 {
+                    continue;
+                }
+
+                for (cell_y_idx, air) in air_cells[..live_cells].iter_mut().enumerate() {
+                    *air = air_channels.is_some_and(|channels| {
+                        can_skip_air(cell_y_idx)
+                            && channels.iter().all(|&channel| {
+                                corner_indices(cell_y_idx, channel)
                                     .into_iter()
                                     .all(|i| s0[i] <= 0.0 && s1[i] <= 0.0)
                             })
@@ -517,7 +547,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
 
                 for z_in_cell in 0..cell_width as usize {
                     let factor_z = f32x4::splat(z_in_cell as f32 / cell_width as f32);
-                    for corner_y in 0..corners_y {
+                    for corner_y in 0..=live_cells {
                         let batches = if solid_column == 0 || terrain_corners & (1 << corner_y) != 0
                         {
                             all_batches
@@ -576,7 +606,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                             );
                         }
 
-                        for cell_y_idx in (0..cell_count_y).rev() {
+                        for cell_y_idx in (0..live_cells).rev() {
                             let cell_world_y = (self.cell_min_y + cell_y_idx as i32) * cell_height;
                             let row =
                                 (z_in_cell as usize * corners_y + cell_y_idx) * channel_batches;

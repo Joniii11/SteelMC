@@ -11,8 +11,8 @@ const CORNER_COLUMNS: usize = 5;
 const CELL_COLUMNS: usize = CORNER_COLUMNS - 1;
 pub(super) const MAX_Y_CORNERS: usize = 49;
 const SECTION_STARTS: u64 = 0x5555_5555_5555_5555;
-const LIMIT: f32 = 4.0;
-const MARGIN: f32 = 1.0 / 4096.0;
+pub(super) const LIMIT: f32 = 4.0;
+pub(super) const MARGIN: f32 = 1.0 / 4096.0;
 const WITNESS_LIMIT: f32 = 4.0 * MARGIN;
 
 type Slice = [f32; MAX_INTERP * MAX_SLICE_LEN];
