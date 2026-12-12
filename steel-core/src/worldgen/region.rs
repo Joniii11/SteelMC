@@ -169,8 +169,7 @@ const INLINE_PROBED_HEIGHT_CHUNKS: usize = 4;
 /// a chunk already reached by the height scan
 struct ProbedHeightChunk {
     chunk: (i32, i32),
-    /// no cached columns means regular lookups including readonly full chunks
-    columns: Option<[i32; 256]>,
+    cache_index: Option<usize>,
 }
 
 #[derive(Default)]
@@ -773,41 +772,61 @@ impl<'a> WorldGenRegion<'a> {
             SmallVec::new();
 
         for x in min_x..=max_x {
-            for z in min_z..=max_z {
-                let chunk = (
-                    SectionPos::block_to_section_coord(x),
-                    SectionPos::block_to_section_coord(z),
-                );
-                let column_index = (x & 15) as usize + (z & 15) as usize * 16;
-                let height = match probed.iter().find(|probed| probed.chunk == chunk) {
-                    Some(ProbedHeightChunk {
-                        columns: Some(columns),
-                        ..
-                    }) => columns[column_index],
-                    Some(_) => self.height_at(heightmap_type, x, z),
-                    None => {
-                        let height = self.height_at(heightmap_type, x, z);
-                        probed.push(ProbedHeightChunk {
-                            chunk,
-                            columns: self.cached_proto_columns(heightmap_type, chunk),
-                        });
-                        height
+            let chunk_x = SectionPos::block_to_section_coord(x);
+            let local_x = (x & 15) as usize;
+            let mut start_z = min_z;
+            while start_z <= max_z {
+                let chunk = (chunk_x, SectionPos::block_to_section_coord(start_z));
+                let end_z = (start_z | 15).min(max_z);
+                let mut probe_z = start_z;
+                let cache_index = if let Some(probed) = probed.iter().find(|p| p.chunk == chunk) {
+                    probed.cache_index
+                } else {
+                    if self.height_at(heightmap_type, x, probe_z) >= min_height {
+                        return true;
                     }
+                    // The initial height query validates the dependency and
+                    // populates its cache, when this proto view supports it.
+                    let cache_index = self.cached_proto_heightmap_index(heightmap_type, chunk);
+                    probed.push(ProbedHeightChunk { chunk, cache_index });
+                    if probe_z == end_z {
+                        if end_z == max_z {
+                            break;
+                        }
+                        start_z = end_z + 1;
+                        continue;
+                    }
+                    probe_z += 1;
+                    cache_index
                 };
-                if height >= min_height {
+                if let Some(index) = cache_index {
+                    let maps = self.worldgen_heightmaps.borrow();
+                    let Some(columns) = maps[index].get(heightmap_type) else {
+                        unreachable!("the current read-only probe already has this heightmap");
+                    };
+                    let start = local_x + (probe_z & 15) as usize * 16;
+                    let end = local_x + (end_z & 15) as usize * 16;
+                    if columns[start..=end].iter().step_by(16).any(|&y| y >= min_height) {
+                        return true;
+                    }
+                } else if (probe_z..=end_z).any(|z| self.height_at(heightmap_type, x, z) >= min_height) {
                     return true;
                 }
+                if end_z == max_z {
+                    break;
+                }
+                start_z = end_z + 1;
             }
         }
         false
     }
 
-    /// copy the proto chunk columns if `height_at` already cached them
-    fn cached_proto_columns(
+    /// Returns the existing local snapshot's slot after a successful proto query.
+    fn cached_proto_heightmap_index(
         &self,
         heightmap_type: HeightmapType,
         (chunk_x, chunk_z): (i32, i32),
-    ) -> Option<[i32; 256]> {
+    ) -> Option<usize> {
         let cache_index = self.chunk_cache_index(chunk_x, chunk_z)?;
         let writable = self
             .chunks
@@ -818,9 +837,8 @@ impl<'a> WorldGenRegion<'a> {
         if !writable {
             return None;
         }
-
         let heightmaps = self.worldgen_heightmaps.borrow();
-        heightmaps.get(cache_index)?.get(heightmap_type).copied()
+        heightmaps.get(cache_index)?.get(heightmap_type).map(|_| cache_index)
     }
 
     fn cached_proto_height_at(

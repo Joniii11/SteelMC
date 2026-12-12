@@ -48,6 +48,7 @@ mod graph;
 pub(super) mod material_ore;
 mod naming;
 mod nonpositive;
+mod solid_sections;
 
 /// Input to the transpiler.
 pub struct TranspilerInput {

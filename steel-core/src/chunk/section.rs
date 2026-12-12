@@ -223,6 +223,18 @@ impl<'a> SectionWriteGuard<'a> {
             .set_block_state_for_generation(x, y, z, new_state)
     }
 
+    /// Replaces all blocks at once while preserving the section's biomes.
+    pub(crate) fn fill_blocks_for_generation(&mut self, state: BlockStateId) {
+        self.guard.states = BlockPalette::Homogeneous(state);
+        self.guard.recalculate_counts();
+    }
+
+    /// Installs the Noise stage's completed building palette, retaining biomes.
+    pub(crate) fn install_noise_palette(&mut self, blocks: BlockPalette) {
+        self.guard.states = blocks;
+        self.guard.invalidate_stable_air_occupancy();
+    }
+
     /// Finalizes deferred world-generation state while keeping derived metadata synchronized.
     pub(crate) fn finalize_generation_counts_if_needed(&mut self) {
         self.guard.finalize_generation_counts_if_needed();

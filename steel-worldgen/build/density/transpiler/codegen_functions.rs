@@ -20,6 +20,7 @@ use super::naming::{
     sanitize_name,
 };
 use super::nonpositive::final_density_nonpositive_channels;
+use super::solid_sections::{SOLID_SECTION_CHANNEL_COUNT, has_solid_section_shape};
 use crate::density::DensityFunction;
 
 const AQUIFER_ROUTERS: [&str; 4] = [
@@ -28,6 +29,11 @@ const AQUIFER_ROUTERS: [&str; 4] = [
     "fluid_level_spread",
     "lava",
 ];
+
+fn is_material_ore_value_router(name: &str) -> bool {
+    name.starts_with("material_ore_vein_")
+        && (name.ends_with("_density") || name.ends_with("_richness"))
+}
 
 impl TranspileContext {
     pub(super) fn gen_named_functions(&mut self, input: &TranspilerInput) -> TokenStream {
@@ -208,6 +214,7 @@ impl TranspileContext {
         )]
         struct EntryInfo {
             start: usize,
+            count: usize,
             df: DensityFunction,
         }
         let mut all_inners: Vec<DensityFunction> = Vec::new();
@@ -217,12 +224,14 @@ impl TranspileContext {
             if let Some(df) = input.router_entries.get(name) {
                 let start = all_inners.len();
                 let inners = collect_interpolated_inners(df, &input.registry);
-                if !inners.is_empty() {
+                if !inners.is_empty() || is_material_ore_value_router(name) {
+                    let count = inners.len();
                     all_inners.extend(inners);
                     entries.insert(
                         name.clone(),
                         EntryInfo {
                             start,
+                            count,
                             df: df.clone(),
                         },
                     );
@@ -294,6 +303,43 @@ impl TranspileContext {
                         .iter()
                         .map(|&c| Literal::usize_unsuffixed(self.interpolated_param_channels[c]));
                     quote! { Some(&[#(#channels),*]) }
+                },
+            );
+        let solid_section_channels = entries
+            .get("final_density")
+            .filter(|info| {
+                info.count == SOLID_SECTION_CHANNEL_COUNT
+                    && has_solid_section_shape(&info.df, input)
+            })
+            .map_or_else(
+                || quote! { None },
+                |info| {
+                    // The recognized shape is in combine traversal order. Use
+                    // the physical indices after deduplicating corner samplers.
+                    let channels = self.interpolated_param_channels
+                        [info.start..info.start + info.count]
+                        .iter()
+                        .map(|&channel| Literal::usize_unsuffixed(channel));
+                    quote! { Some([#(#channels),*]) }
+                },
+            );
+        // Include all operands of every generated density/richness combine.
+        // The separate filler-gap router does not read the interpolation array.
+        let material_ore_mask = entries
+            .iter()
+            .filter(|(name, _)| is_material_ore_value_router(name))
+            .flat_map(|(_, info)| {
+                &self.interpolated_param_channels[info.start..info.start + info.count]
+            })
+            .try_fold(0_usize, |mask, &channel| {
+                let bit = 1_usize.checked_shl(u32::try_from(channel).ok()?)?;
+                Some(mask | bit)
+            })
+            .map_or_else(
+                || quote! { None },
+                |mask| {
+                    let mask = Literal::usize_unsuffixed(mask);
+                    quote! { Some(#mask) }
                 },
             );
 
@@ -375,6 +421,12 @@ impl TranspileContext {
             /// Channels that, when `<= 0` at a block, prove its combined final
             /// density is not positive. Check actual interpolated block values.
             pub const FINAL_DENSITY_NONPOSITIVE_CHANNELS: Option<&[usize]> = #nonpositive_channels;
+
+            /// Corner channels supporting the full-solid section certificate.
+            const SOLID_SECTION_CHANNELS: Option<[usize; 5]> = #solid_section_channels;
+
+            /// Interpolated channel inputs to the generated material ore values.
+            const MATERIAL_ORE_INTERPOLATION_MASK: Option<usize> = #material_ore_mask;
 
             /// Evaluate the inner functions of all `Interpolated` markers at a cell corner.
             ///

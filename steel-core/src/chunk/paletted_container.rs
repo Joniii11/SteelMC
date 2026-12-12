@@ -36,7 +36,7 @@ impl ToGlobalId for u16 {
 }
 
 /// 3d array indexed by y,z,x
-type Cube<T, const DIM: usize> = [[[T; DIM]; DIM]; DIM];
+pub(crate) type Cube<T, const DIM: usize> = [[[T; DIM]; DIM]; DIM];
 
 const BITS_PER_WORD: usize = u64::BITS as usize;
 
@@ -434,14 +434,19 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
     ///
     /// Allocates a `Cube` holding the current values.
     pub fn enter_building_mode(&mut self) {
+        if !matches!(self, Self::Building(_)) {
+            *self = Self::Building(self.copy_building_cube());
+        }
+    }
+
+    /// Copies all starting values into a private worldgen building cube.
+    #[must_use]
+    pub(crate) fn copy_building_cube(&self) -> Box<Cube<V, DIM>> {
         match self {
-            Self::Building(_) => {}
-            Self::Homogeneous(value) => {
-                let cube: Box<Cube<V, DIM>> = Box::new([[[*value; DIM]; DIM]; DIM]);
-                *self = Self::Building(cube);
-            }
+            Self::Building(cube) => Box::new(**cube),
+            Self::Homogeneous(value) => Box::new([[[*value; DIM]; DIM]; DIM]),
             Self::Heterogeneous(data) => {
-                let mut cube: Box<Cube<V, DIM>> = Box::new([[[V::default(); DIM]; DIM]; DIM]);
+                let mut cube = Box::new([[[V::default(); DIM]; DIM]; DIM]);
                 let bits = usize::from(data.bits);
                 let mask = (1u64 << bits) - 1;
                 let mut cells = cube.as_flattened_mut().as_flattened_mut().iter_mut();
@@ -449,14 +454,10 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
                 for &word in &data.indices {
                     for (slot, cell) in cells.by_ref().take(BITS_PER_WORD / bits).enumerate() {
                         let index = ((word >> (slot * bits)) & mask) as usize;
-                        *cell = data
-                            .palette
-                            .get(index)
-                            .map_or_else(V::default, |(value, _)| *value);
+                        *cell = data.palette.get(index).map_or_else(V::default, |(value, _)| *value);
                     }
                 }
-
-                *self = Self::Building(cube);
+                cube
             }
         }
     }

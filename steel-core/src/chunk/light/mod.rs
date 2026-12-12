@@ -1,6 +1,9 @@
 //! Light storage primitives used by chunk and world lighting.
 
-use steel_registry::blocks::{block_state_ext::BlockStateExt, shapes::VoxelShape};
+use steel_registry::{
+    blocks::{LightPropertiesProvider, block_state_ext::BlockStateExt, shapes::VoxelShape},
+    vanilla_blocks,
+};
 use steel_utils::{BlockStateId, Direction, SectionPos};
 
 use crate::physics::shapes::{face_shape_occludes, merged_face_occludes};
@@ -90,6 +93,36 @@ pub fn get_light_block_into(
     } else {
         simple_opacity
     }
+}
+
+/// Computes a light increase, using constant metadata when both faces are empty.
+fn light_increase_target(
+    incoming: u8,
+    current: u8,
+    source: Option<BlockStateId>,
+    target_state: BlockStateId,
+    direction: Direction,
+) -> Option<(u8, LightQueueFlags)> {
+    let block = target_state.get_block();
+    if source.is_none()
+        && let LightPropertiesProvider::Constant(properties) = block.light_properties
+        && (!block.config.can_occlude || !properties.use_shape_for_light_occlusion)
+    {
+        let level = incoming.saturating_sub(properties.light_dampening.max(MIN_LIGHT_OPACITY));
+        return (level > current).then_some((level, LightQueueFlags::EMPTY));
+    }
+    let source = source.unwrap_or_else(|| vanilla_blocks::AIR.default_state());
+    let opacity = get_light_block_into(source, target_state, direction, get_light_opacity(target_state));
+    if opacity == LIGHT_BLOCKED || opacity >= incoming {
+        return None;
+    }
+    let flags = if light_occlusion_shape(target_state).is_empty() {
+        LightQueueFlags::EMPTY
+    } else {
+        LightQueueFlags::EMPTY.with(LightQueueFlags::HAS_SIDED_TRANSPARENT_BLOCKS)
+    };
+    let level = incoming - opacity;
+    (level > current).then_some((level, flags))
 }
 
 /// Returns whether the selected state faces fully occlude light.

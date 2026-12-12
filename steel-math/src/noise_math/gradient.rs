@@ -1,5 +1,7 @@
 use std::ops::{Add, Mul, Neg, Sub};
 use std::simd::Simd;
+#[cfg(all(target_feature = "avx2", not(target_feature = "avx512f")))]
+use std::simd::num::{SimdInt, SimdUint};
 #[cfg(target_feature = "avx512f")]
 use std::simd::{
     Select,
@@ -72,7 +74,16 @@ where
         signed_u + signed_v
     }
 
-    #[cfg(not(target_feature = "avx512f"))]
+    #[cfg(all(target_feature = "avx2", not(target_feature = "avx512f")))]
+    {
+        let shifts = Simd::from_array(hashes.map(|hash| (hash & 15) as u32 * 2));
+        let gx = unpack_gradient_axis::<N, 0>(shifts);
+        let gy = unpack_gradient_axis::<N, 1>(shifts);
+        let gz = unpack_gradient_axis::<N, 2>(shifts);
+        gx * x + gy * y + gz * z
+    }
+
+    #[cfg(not(any(target_feature = "avx2", target_feature = "avx512f")))]
     {
         let gradients = hashes.map(|hash| GRADIENT_F32[hash & 15]);
         let gx = Simd::from_array(gradients.map(|gradient| gradient[0]));
@@ -80,6 +91,28 @@ where
         let gz = Simd::from_array(gradients.map(|gradient| gradient[2]));
         gx * x + gy * y + gz * z
     }
+}
+
+#[cfg(all(target_feature = "avx2", not(target_feature = "avx512f")))]
+#[inline]
+fn unpack_gradient_axis<const N: usize, const AXIS: usize>(shifts: Simd<u32, N>) -> Simd<f32, N> {
+    let packed = (Simd::splat(gradient_bits::<AXIS>()) >> shifts).cast::<i32>();
+    // Keep the low two bits and sign-extend the coefficient: -1, 0 or 1.
+    const SIGN_EXTENSION_SHIFT: i32 = i32::BITS as i32 - 2;
+    let signed = (packed << Simd::splat(SIGN_EXTENSION_SHIFT)) >> Simd::splat(SIGN_EXTENSION_SHIFT);
+    signed.cast()
+}
+
+#[cfg(all(target_feature = "avx2", not(target_feature = "avx512f")))]
+const fn gradient_bits<const AXIS: usize>() -> u32 {
+    let mut packed = 0;
+    let mut hash = 0;
+    while hash < GRADIENT_F32.len() {
+        let component = (GRADIENT_F32[hash][AXIS] as i32 as u32) & 3;
+        packed |= component << (2 * hash);
+        hash += 1;
+    }
+    packed
 }
 
 /// Calculate the f32 dot product used by vanilla Perlin noise.
@@ -118,4 +151,49 @@ const fn gradient_f32() -> [[f32; 3]; 16] {
     }
 
     result
+}
+
+#[cfg(all(test, target_feature = "avx2", not(target_feature = "avx512f")))]
+mod tests {
+    use std::simd::{f32x4, f32x8};
+
+    use super::{grad_dot, grad_dot_simd};
+
+    #[test]
+    fn gradient_lookup_preserves_arithmetic_and_signed_zero() {
+        for hash in 0..16 {
+            let hash_row = std::array::from_fn(|lane| 32 + hash + lane);
+            for zero in [0.0, -0.0] {
+                let x = [
+                    -0.75,
+                    0.125,
+                    zero,
+                    zero,
+                    0.25,
+                    1.0,
+                    -0.125,
+                    f32::MIN_POSITIVE,
+                ];
+                let y = [0.5, 0.75, zero, -0.0, 0.75, -0.5, -0.125, 0.125];
+                let z = [0.25, 1.0, zero, 0.0, 0.5, -0.5, -0.125, -0.125];
+                let expected = std::array::from_fn(|lane| {
+                    grad_dot(hash_row[lane], x[lane], y[lane], z[lane]).to_bits()
+                });
+                let actual = grad_dot_simd(
+                    hash_row,
+                    f32x8::from_array(x),
+                    f32x8::from_array(y),
+                    f32x8::from_array(z),
+                );
+                assert_eq!(actual.to_array().map(f32::to_bits), expected);
+                let actual = grad_dot_simd(
+                    hash_row[..4].try_into().expect("four hashes"),
+                    f32x4::from_slice(&x),
+                    f32x4::from_slice(&y),
+                    f32x4::from_slice(&z),
+                );
+                assert_eq!(actual.to_array().map(f32::to_bits), expected[..4]);
+            }
+        }
+    }
 }

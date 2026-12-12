@@ -229,6 +229,9 @@ impl FeatureDecorationRunner {
         let mut placed = 0_u64;
         let mut y_distances_squared = SmallVec::<[f64; 16]>::new();
         let mut z_distances_squared = SmallVec::<[f64; 16]>::new();
+        let mut row_words = (!PROFILE
+            && search_volume.can_use_row_words(&vein_nodes, x_start, y_start, z_start))
+        .then(|| vec![0_u64; search_volume.size_xz_y as usize]);
 
         for node in vein_nodes {
             let radius = node[3];
@@ -240,6 +243,7 @@ impl FeatureDecorationRunner {
             let z_min = fast_floor(node[2] - radius).max(z_start);
             let x_max = fast_floor(node[0] + radius).max(x_min);
             let z_max = fast_floor(node[2] + radius).max(z_min);
+            let nearest_z = fast_floor(node[2]).clamp(z_min, z_max);
             let raw_y_min = fast_floor(node[1] - radius).max(y_start);
             let raw_y_max = fast_floor(node[1] + radius).max(raw_y_min);
             let y_min = raw_y_min.max(min_y);
@@ -276,6 +280,75 @@ impl FeatureDecorationRunner {
                         continue;
                     }
 
+                    let mut visit = |z, sections: &mut WorldGenBulkSectionAccess<'_, '_, '_>| {
+                        if PROFILE {
+                            sections.record_ore_unique_position();
+                        }
+                        if batch_no_air_exposure {
+                            let section_key =
+                                PendingOreSectionKey::from_in_height_coords(min_y, x, y, z);
+                            let Some(pos) = PackedSectionBlockPos::from_local_xyz(
+                                (x & 15) as u8,
+                                (y & 15) as u8,
+                                (z & 15) as u8,
+                            ) else {
+                                panic!("masked ore section-local position escaped section");
+                            };
+                            push_pending_ore_position(pending_no_air_sections, section_key, pos);
+                        } else {
+                            let pos = BlockPos::new(x, y, z);
+                            if sections.can_write_to_pos(pos) {
+                                if PROFILE {
+                                    sections.record_ore_write_allowed_position();
+                                }
+                                if Self::try_place_ore_block_in_bulk(
+                                    sections, registry, random, config, targets, pos,
+                                ) {
+                                    placed += 1;
+                                }
+                            }
+                        }
+                    };
+
+                    if let Some(words) = &mut row_words {
+                        // Transpose the linear vanilla bitset. Keep its aliases at
+                        // the inclusive far edges by including the carry into Z.
+                        let xy = x_offset + y_offset * search_volume.size_xz;
+                        let carry = xy / search_volume.size_xz_y;
+                        let row = &mut words[(xy % search_volume.size_xz_y) as usize];
+                        let first = (i64::from(z_min) - i64::from(z_start) + carry) as u32;
+                        let last = first + z_distances_squared.len() as u32 - 1;
+                        let covered = (u64::MAX << first) & (u64::MAX >> (u64::BITS - 1 - last));
+                        let unseen = covered & !*row;
+                        if unseen == 0 {
+                            continue;
+                        }
+                        let lower = (unseen.trailing_zeros() - first) as usize;
+                        let upper = (u64::BITS - 1 - unseen.leading_zeros() - first) as usize;
+                        let nearest = ((nearest_z - z_min) as usize).clamp(lower, upper);
+                        if x_y_distance_squared + z_distances_squared[nearest] >= 1.0 {
+                            continue;
+                        }
+                        // Squared Z distance decreases up to the nearest block
+                        // center and increases afterwards. Rounded addition
+                        // preserves that ordering, so qualifying positions
+                        // form one interval under the original operation.
+                        let low = lower + z_distances_squared[lower..nearest]
+                            .partition_point(|&distance| x_y_distance_squared + distance >= 1.0);
+                        let high = nearest + z_distances_squared[nearest + 1..=upper]
+                            .partition_point(|&distance| x_y_distance_squared + distance < 1.0);
+                        let inside = (u64::MAX << (first + low as u32))
+                            & (u64::MAX >> (u64::BITS - 1 - first - high as u32));
+                        let mut remaining = unseen & inside;
+                        *row |= remaining;
+                        while remaining != 0 {
+                            let bit = remaining.trailing_zeros();
+                            remaining &= remaining - 1;
+                            visit(z_min + (bit - first) as i32, sections);
+                        }
+                        continue;
+                    }
+
                     for (z, &z_distance_squared) in (z_min..=z_max).zip(&z_distances_squared) {
                         if x_y_distance_squared + z_distance_squared >= 1.0 {
                             continue;
@@ -291,37 +364,7 @@ impl FeatureDecorationRunner {
                             continue;
                         };
                         if tested.insert(tested_index) {
-                            if PROFILE {
-                                sections.record_ore_unique_position();
-                            }
-                            if batch_no_air_exposure {
-                                let section_key =
-                                    PendingOreSectionKey::from_in_height_coords(min_y, x, y, z);
-                                let Some(pos) = PackedSectionBlockPos::from_local_xyz(
-                                    (x & 15) as u8,
-                                    (y & 15) as u8,
-                                    (z & 15) as u8,
-                                ) else {
-                                    panic!("masked ore section-local position escaped section");
-                                };
-                                push_pending_ore_position(
-                                    pending_no_air_sections,
-                                    section_key,
-                                    pos,
-                                );
-                            } else {
-                                let pos = BlockPos::new(x, y, z);
-                                if sections.can_write_to_pos(pos) {
-                                    if PROFILE {
-                                        sections.record_ore_write_allowed_position();
-                                    }
-                                    if Self::try_place_ore_block_in_bulk(
-                                        sections, registry, random, config, targets, pos,
-                                    ) {
-                                        placed += 1;
-                                    }
-                                }
-                            }
+                            visit(z, sections);
                         }
                     }
                 }
@@ -556,6 +599,30 @@ impl OreSearchVolume {
             size_xz,
             size_xz_y,
             tested_position_count,
+        })
+    }
+
+    /// Larger veins revisit rows frequently enough to amortize a word per row.
+    fn can_use_row_words(
+        self,
+        nodes: &[[f64; 4]],
+        x_start: i32,
+        y_start: i32,
+        z_start: i32,
+    ) -> bool {
+        const MIN_ROW_WORD_WIDTH: i64 = 12;
+        if self.size_xz < MIN_ROW_WORD_WIDTH || self.size_xz >= i64::from(u64::BITS - 2) {
+            return false;
+        }
+        let max_y = self.size_xz_y / self.size_xz;
+        nodes.iter().all(|node| {
+            let radius = node[3];
+            radius < 0.0
+                || (radius > 0.0
+                    && node.iter().all(|coordinate| coordinate.is_finite())
+                    && i64::from(fast_floor(node[0] + radius)) - i64::from(x_start) <= self.size_xz
+                    && i64::from(fast_floor(node[1] + radius)) - i64::from(y_start) <= max_y
+                    && i64::from(fast_floor(node[2] + radius)) - i64::from(z_start) <= self.size_xz)
         })
     }
 

@@ -1,6 +1,7 @@
 use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Direction, SectionPos};
 
+use super::light_increase_target;
 use super::{
     CachedLightBlock, LIGHT_BLOCKED, LightAxisDirection, LightCacheLayout, LightDirectionSet,
     LightLayer, LightLayerEdit, LightQueueFlags, LightSectionEmptinessChange,
@@ -623,7 +624,6 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
                     source_state,
                     neighbor_state,
                     axis_direction.direction(),
-                    true,
                 ) else {
                     continue;
                 };
@@ -697,18 +697,15 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
                 }
 
                 let neighbor_state = self.sections.get_block_state(neighbor_block);
-                let Some((target_level, flags)) = Self::target_level(
+                let Some((target_level, flags)) = light_increase_target(
                     entry.level(),
+                    current_level,
                     source_state,
                     neighbor_state,
                     axis_direction.direction(),
-                    false,
                 ) else {
                     continue;
                 };
-                if target_level <= current_level {
-                    continue;
-                }
 
                 self.light.set(neighbor_block, target_level);
                 if target_level > 1 {
@@ -998,7 +995,6 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
         source_state: Option<BlockStateId>,
         target_state: BlockStateId,
         direction: Direction,
-        saturating: bool,
     ) -> Option<(u8, LightQueueFlags)> {
         let source_state = match source_state {
             Some(source_state) => source_state,
@@ -1014,13 +1010,7 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
             return None;
         }
 
-        let target_level = if saturating {
-            propagated_level.saturating_sub(opacity)
-        } else if opacity >= propagated_level {
-            return None;
-        } else {
-            propagated_level - opacity
-        };
+        let target_level = propagated_level.saturating_sub(opacity);
 
         Some((target_level, Self::shape_flags(target_state)))
     }

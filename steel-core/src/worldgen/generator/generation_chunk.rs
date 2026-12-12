@@ -3,6 +3,7 @@ use std::marker::PhantomData;
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, DowncastType, types::UpdateFlags};
 
 use crate::chunk::Chunk;
+use crate::chunk::paletted_container::{BlockPalette, Cube};
 use crate::chunk::chunk_holder::ChunkHolder;
 use crate::chunk::heightmap::{Heightmap, HeightmapType};
 use crate::chunk::status::ChunkStatus;
@@ -110,6 +111,69 @@ impl<'a, Phase> GenerationChunk<'a, Phase> {
     }
 }
 
+type NoiseCube = Cube<BlockStateId, { BlockPalette::SIZE }>;
+
+/// Private copies of the section palettes that Noise touches before publishing Terrain.
+pub(super) struct NoiseSectionOutput<'a> {
+    chunk: GenerationChunk<'a, TerrainPhase>,
+    sections: Box<[Option<Box<NoiseCube>>]>,
+}
+
+impl<'a> NoiseSectionOutput<'a> {
+    pub(super) fn new(chunk: GenerationChunk<'a, TerrainPhase>) -> Self {
+        Self {
+            chunk,
+            sections: std::iter::repeat_with(|| None).take(chunk.section_count()).collect(),
+        }
+    }
+
+    #[inline]
+    fn section(&mut self, section_index: usize) -> &mut NoiseCube {
+        self.sections[section_index].get_or_insert_with(|| {
+            // An Air result skips the write. Keep the existing blocks from a
+            // biome-stage chunk wherever Noise doesn't overwrite them.
+            let section = self.chunk.chunk.sections().sections[section_index].read();
+            section.states().copy_building_cube()
+        })
+    }
+
+    #[inline]
+    pub(super) fn set(&mut self, x: usize, y: usize, z: usize, state: BlockStateId) {
+        const DIM: usize = BlockPalette::SIZE;
+        self.section(y / DIM)[y % DIM][z][x] = state;
+    }
+
+    #[inline]
+    pub(super) fn fill_section_column(
+        &mut self,
+        x: usize,
+        y: usize,
+        z: usize,
+        count: usize,
+        state: BlockStateId,
+    ) {
+        const DIM: usize = BlockPalette::SIZE;
+        let start = y % DIM;
+        for row in &mut self.section(y / DIM)[start..start + count] {
+            row[z][x] = state;
+        }
+    }
+
+    pub(super) fn commit(self) {
+        let sections = &self.chunk.chunk.sections().sections;
+        let mut changed = false;
+        for (section, palette) in sections.iter().zip(self.sections.into_vec()) {
+            if let Some(palette) = palette {
+                section.write().install_noise_palette(BlockPalette::Building(palette));
+                changed = true;
+            }
+        }
+        if changed {
+            self.chunk.chunk.mark_dirty();
+        }
+    }
+}
+
 impl GenerationChunk<'_, TerrainPhase> {
     pub(crate) fn acquire(holder: &ChunkHolder) -> GenerationChunk<'_, TerrainPhase> {
         GenerationChunk::acquire_input(holder, ChunkStatus::Biomes)
@@ -127,6 +191,14 @@ impl GenerationChunk<'_, TerrainPhase> {
     pub fn write_noise_column(self, x: usize, z: usize, blocks: &[(usize, BlockStateId)]) {
         self.chunk
             .write_column_blocks_for_generation(ChunkStatus::Biomes, x, z, blocks);
+    }
+
+    /// Fills one terrain section. The Noise pass installs its heightmaps separately.
+    pub(crate) fn fill_noise_section(self, section: usize, state: BlockStateId) {
+        self.chunk.sections().sections[section]
+            .write()
+            .fill_blocks_for_generation(state);
+        self.chunk.mark_dirty();
     }
 
     /// Replaces the two heightmaps initialized directly by noise filling.
@@ -313,6 +385,28 @@ mod tests {
         );
         holder.insert_chunk(chunk, status);
         holder
+    }
+
+    #[test]
+    fn noise_output_keeps_unwritten_blocks_in_a_mixed_palette() {
+        use steel_registry::vanilla_blocks;
+
+        let holder = holder_at(ChunkStatus::Biomes);
+        let chunk = GenerationChunk::<TerrainPhase>::acquire(&holder);
+        let air = vanilla_blocks::AIR.default_state();
+        let stone = vanilla_blocks::STONE.default_state();
+        let water = vanilla_blocks::WATER.default_state();
+        let mut existing = super::BlockPalette::Homogeneous(air);
+        existing.set(1, 2, 3, stone);
+        chunk.chunk.sections().sections[0].write().install_noise_palette(existing);
+
+        let mut output = super::NoiseSectionOutput::new(chunk);
+        output.set(4, 5, 6, water);
+        output.commit();
+
+        assert_eq!(chunk.get_relative_block(1, 2, 3), Some(stone));
+        assert_eq!(chunk.get_relative_block(4, 5, 6), Some(water));
+        assert_eq!(chunk.get_relative_block(2, 2, 3), Some(air));
     }
 
     #[test]

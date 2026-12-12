@@ -180,6 +180,21 @@ pub trait DimensionNoises: Sized + Send + Sync {
     /// such proof exists.
     fn final_density_nonpositive_channels() -> Option<&'static [usize]>;
 
+    /// Channels of the Overworld solid-section proof: terrain, noodle toggle,
+    /// thickness, and the two ridges. Only a matching generated density recipe
+    /// can use the proof. Its combine reads only these interpolated values.
+    #[must_use]
+    fn solid_section_channels() -> Option<[usize; 5]> {
+        None
+    }
+
+    /// Interpolated channels read by the upper material-ore density and richness
+    /// functions. `None` requires retaining every channel.
+    #[must_use]
+    fn material_ore_vein_interpolation_mask() -> Option<usize> {
+        None
+    }
+
     /// Compute blended noise for an entire column of Y values.
     ///
     /// Called by `NoiseChunk::fill_slice` before iterating over Y corners.
@@ -324,6 +339,12 @@ pub trait DimensionNoises: Sized + Send + Sync {
         z: i32,
         out: &mut [f32],
     );
+
+    /// Whether these prefilled values can produce a material result. Custom evaluators can use the conservative default.
+    #[must_use]
+    fn prefilled_material_can_place(_values: &[f32]) -> bool {
+        true
+    }
 
     /// Evaluates each ore-vein node from this dimension's material rule using
     /// density/richness values prefilled for this exact block position.

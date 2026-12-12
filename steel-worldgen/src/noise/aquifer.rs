@@ -164,8 +164,6 @@ struct AquiferColumnCache {
     cell_xz_dist_sq: [i32; 16],
     /// Per-cell index into `location_cache` / `status_cache`.
     cell_idx: [u32; 12],
-    /// The shared status when all 12 cells have the same one.
-    uniform_status: Option<FluidStatus>,
 }
 
 impl Default for AquiferColumnCache {
@@ -177,9 +175,16 @@ impl Default for AquiferColumnCache {
             cell_loc_y: [0; 16],
             cell_xz_dist_sq: [0; 16],
             cell_idx: [0; 12],
-            uniform_status: None,
         }
     }
+}
+
+/// Agreement among all 12 cells that share a sampling anchor.
+#[derive(Clone, Copy)]
+enum NeighborhoodStatus {
+    Unchecked,
+    Mixed,
+    Uniform(FluidStatus),
 }
 
 /// Noise-based aquifer for a single chunk.
@@ -191,6 +196,8 @@ pub struct Aquifer<N: DimensionNoises> {
     location_cache: Vec<i64>,
     /// Lazily computed fluid statuses per grid cell.
     status_cache: Vec<Option<FluidStatus>>,
+    /// Indexed by the grid anchor, shared by every block column in its footprint.
+    neighborhood_status: Box<[NeighborhoodStatus]>,
     /// Positional random for grid cell jitter.
     splitter: RandomSplitter,
     /// Column cache owned by the aquifer for density function evaluation.
@@ -397,6 +404,7 @@ impl<N: DimensionNoises> Aquifer<N> {
             return Self {
                 location_cache: Vec::new(),
                 status_cache: Vec::new(),
+                neighborhood_status: Box::new([]),
                 splitter,
                 cache,
                 col_cache: AquiferColumnCache::default(),
@@ -453,6 +461,7 @@ impl<N: DimensionNoises> Aquifer<N> {
         Self {
             location_cache,
             status_cache,
+            neighborhood_status: vec![NeighborhoodStatus::Unchecked; total].into_boxed_slice(),
             splitter,
             cache,
             col_cache: AquiferColumnCache::default(),
@@ -534,10 +543,41 @@ impl<N: DimensionNoises> Aquifer<N> {
         below.fluid_type == self.lava_id && (world_y - 1) < below.fluid_level
     }
 
-    /// refill in x/y/z order to keep nearest-cell ties unchanged
-    fn refill_col_cache(&mut self, world_x: i32, world_y: i32, world_z: i32) -> i32 {
+    fn neighborhood_uniform_status(
+        &mut self,
+        noises: &N,
+        world_x: i32,
+        world_z: i32,
+        y_anchor: i32,
+    ) -> Option<FluidStatus> {
+        let anchor = self.get_index(
+            grid_x(world_x + SAMPLE_OFFSET_X),
+            y_anchor,
+            grid_z(world_z + SAMPLE_OFFSET_Z),
+        );
+        match self.neighborhood_status[anchor] {
+            NeighborhoodStatus::Uniform(status) => Some(status),
+            NeighborhoodStatus::Mixed => None,
+            NeighborhoodStatus::Unchecked => {
+                self.ensure_column_centers(world_x, world_z, y_anchor);
+                let uniform = self.uniform_cell_status(noises);
+                self.neighborhood_status[anchor] =
+                    uniform.map_or(NeighborhoodStatus::Mixed, NeighborhoodStatus::Uniform);
+                uniform
+            }
+        }
+    }
+
+    /// Refill in X/Y/Z order to keep nearest-cell ties unchanged.
+    fn ensure_column_centers(&mut self, world_x: i32, world_z: i32, y_anchor: i32) {
+        if self.col_cache.world_x == world_x
+            && self.col_cache.world_z == world_z
+            && self.col_cache.y_anchor == y_anchor
+        {
+            return;
+        }
+
         let x_anchor = grid_x(world_x + SAMPLE_OFFSET_X);
-        let y_anchor = grid_y(world_y + SAMPLE_OFFSET_Y);
         let z_anchor = grid_z(world_z + SAMPLE_OFFSET_Z);
 
         let mut i = 0;
@@ -576,7 +616,6 @@ impl<N: DimensionNoises> Aquifer<N> {
         self.col_cache.world_x = world_x;
         self.col_cache.world_z = world_z;
         self.col_cache.y_anchor = y_anchor;
-        y_anchor
     }
 
     /// Compute what block to place at this position given the interpolated density.
@@ -646,22 +685,11 @@ impl<N: DimensionNoises> Aquifer<N> {
             return AquiferResult::Fluid(self.lava_id);
         }
 
-        // Find 4 nearest aquifer cell centers from the 2×3×2 neighborhood.
-        // Within a Y-column scan, the 12 cells and their `xz_dist_sq` values
-        // are constant for a given `y_anchor`; only `dy` varies. The column
-        // cache amortizes location lookup, splitter calls, and i64 unpacking.
+        // The neighborhood has the same seeded centers and statuses throughout
+        // the anchor. Distances are needed only when those statuses differ or
+        // when water touches the global lava sea.
         let y_anchor = grid_y(world_y + SAMPLE_OFFSET_Y);
-        if self.col_cache.world_x != world_x
-            || self.col_cache.world_z != world_z
-            || self.col_cache.y_anchor != y_anchor
-        {
-            self.refill_col_cache(world_x, world_y, world_z);
-            self.col_cache.uniform_status = self.uniform_cell_status(noises);
-        }
-
-        // equal statuses mean zero pressure and no fluid update
-        // water over global lava still needs the full path
-        if let Some(status) = self.col_cache.uniform_status {
+        if let Some(status) = self.neighborhood_uniform_status(noises, world_x, world_z, y_anchor) {
             let fluid_at = status.at(world_y);
             if !self.is_water_over_global_lava(fluid_at, world_y) {
                 self.should_schedule_fluid_update = false;
@@ -672,6 +700,7 @@ impl<N: DimensionNoises> Aquifer<N> {
             }
         }
 
+        self.ensure_column_centers(world_x, world_z, y_anchor);
         self.compute_substance_sampled(noises, world_x, world_y, world_z, density)
     }
 
@@ -1153,7 +1182,7 @@ mod tests {
 
     use steel_utils::random::{Random, xoroshiro::Xoroshiro};
 
-    use super::{Aquifer, AquiferResult, SAMPLE_OFFSET_Y, grid_y};
+    use super::{Aquifer, AquiferResult, SAMPLE_OFFSET_Y, global_fluid, grid_y};
     use crate::density::DimensionNoises;
     use crate::density_functions::overworld::OverworldNoises;
     use crate::noise::PreliminarySurfaceStore;
@@ -1199,14 +1228,29 @@ mod tests {
                         for density in [-0.3, -0.004] {
                             let result = aquifer.compute_substance(&noises, x, y, z, density);
                             let flag = aquifer.should_schedule_fluid_update();
-                            let cache = &aquifer.col_cache;
-                            let current = cache.world_x == x
-                                && cache.world_z == z
-                                && cache.y_anchor == grid_y(y + SAMPLE_OFFSET_Y);
-                            if !current || cache.uniform_status.is_none() {
+                            let global = global_fluid(
+                                y,
+                                aquifer.lava_floor,
+                                aquifer.sea_level,
+                                aquifer.lava_id,
+                                aquifer.default_fluid_id,
+                            );
+                            if y > aquifer.skip_sampling_above_y
+                                || global.at(y) == Some(aquifer.lava_id)
+                            {
+                                continue;
+                            }
+                            let anchor_y = grid_y(y + SAMPLE_OFFSET_Y);
+                            let Some(status) =
+                                aquifer.neighborhood_uniform_status(&noises, x, z, anchor_y)
+                            else {
+                                continue;
+                            };
+                            if aquifer.is_water_over_global_lava(status.at(y), y) {
                                 continue;
                             }
                             shortcut += 1;
+                            aquifer.ensure_column_centers(x, z, anchor_y);
                             let sampled =
                                 aquifer.compute_substance_sampled(&noises, x, y, z, density);
                             assert_eq!(

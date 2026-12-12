@@ -1419,6 +1419,16 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             }
 
             #[inline]
+            fn solid_section_channels() -> Option<[usize; 5]> {
+                SOLID_SECTION_CHANNELS
+            }
+
+            #[inline]
+            fn material_ore_vein_interpolation_mask() -> Option<usize> {
+                MATERIAL_ORE_INTERPOLATION_MASK
+            }
+
+            #[inline]
             fn compute_noise_column(&self, x: i32, block_ys: &[i32], z: i32, out: &mut [f32]) {
                 self.blended_noise.compute_grid_column::<#settings_struct>(x, block_ys, z, out);
             }
@@ -1512,6 +1522,11 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
                 out: &mut [f32],
             ) {
                 #material_ore_vein_values_body
+            }
+
+            fn prefilled_material_can_place(values: &[f32]) -> bool {
+                // The generated evaluator returns None immediately for each nonpositive density.
+                !values.chunks_exact(2).all(|pair| pair[0] <= 0.0)
             }
 
             fn fill_prefilled_material_ore_vein_results(

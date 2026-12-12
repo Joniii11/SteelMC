@@ -1,5 +1,10 @@
 use std::path::Path;
-use std::{cell::Cell, iter, marker::PhantomData, sync::Arc};
+use std::{
+    cell::Cell,
+    iter,
+    marker::PhantomData,
+    sync::{Arc, OnceLock},
+};
 
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashSet;
@@ -21,17 +26,18 @@ use steel_worldgen::density_functions::{
     end::EndNoises, nether::NetherNoises, overworld::OverworldNoises,
 };
 use steel_worldgen::noise::Beardifier;
-use steel_worldgen::noise::NoiseChunk;
 use steel_worldgen::noise::OreVeinifier;
 use steel_worldgen::noise::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
 use steel_worldgen::noise::{CornerColumnStore, PreliminarySurfaceStore};
+use steel_worldgen::noise::{NoiseChunk, NoiseSample, SolidTerrain};
 use steel_worldgen::noise_parameters::get_noise_parameters;
 use steel_worldgen::structure::GenerationContext;
 use steel_worldgen::surface::{
     SurfaceBiomeProvider, SurfaceConditionNoiseCache, SurfaceRuleContext,
 };
-use steel_worldgen::surface_partial::PartialSurfaceOutcome;
+use steel_worldgen::surface_partial::{PartialSurfaceOutcome, PartialSurfacePlan};
 
+use super::generation_chunk::NoiseSectionOutput;
 use crate::chunk::Chunk;
 use crate::chunk::heightmap::{Heightmap, HeightmapType};
 use crate::chunk::paletted_container::BlockPalette;
@@ -51,6 +57,7 @@ use crate::worldgen::structure::{StructureGenerator, create_structures};
 use crate::worldgen::surface::SurfaceSystem;
 
 const CARVER_SOURCE_CHUNK_COUNT: usize = 17 * 17;
+static SOLID_TERRAIN: OnceLock<SolidTerrain> = OnceLock::new();
 
 /// Associates a dimension's statically typed Aquifer with its transient erased state.
 ///
@@ -519,9 +526,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
             column_cache.clone(),
         );
 
-        // Collect writes per (x,z) column and flush in batch to avoid per-block
-        // write lock acquisition on sections.
-        let mut pending_writes: Vec<(usize, BlockStateId)> = Vec::new();
+        let mut output = NoiseSectionOutput::new(chunk);
         let mut prev_x: usize = usize::MAX;
         let mut prev_z: usize = usize::MAX;
 
@@ -552,19 +557,29 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         let material_values = Arc::make_mut(&mut material_ore_vein_values);
         let mut material_cache = N::ColumnCache::default();
         let mut material_column_start = 0;
-        noise_chunk.fill(
+        let solid_terrain = if N::solid_section_channels().is_some()
+            && min_y == chunk.min_y()
+            && height == chunk.height()
+        {
+            *SOLID_TERRAIN.get_or_init(|| {
+                match std::env::var("STEEL_WORLDGEN_SOLID_SECTIONS").as_deref() {
+                    Ok("1") => SolidTerrain::Sections,
+                    Ok("2") => SolidTerrain::Cells,
+                    _ => SolidTerrain::Off,
+                }
+            })
+        } else {
+            SolidTerrain::Off
+        };
+        let solid_sections = noise_chunk.fill_with_solid_sections(
             noises,
             &mut column_cache,
             beardifier,
             unsampled_air_min_y,
             &self.corner_columns,
-            |local_x, world_y, local_z, density, interpolated, _| {
-                // Flush when we move to a new column
+            solid_terrain,
+            |local_x, world_y, local_z, sample, _| {
                 if local_x != prev_x || local_z != prev_z {
-                    if !pending_writes.is_empty() {
-                        chunk.write_noise_column(prev_x, prev_z, &pending_writes);
-                        pending_writes.clear();
-                    }
                     prev_x = local_x;
                     prev_z = local_z;
                     material_column_start =
@@ -577,6 +592,55 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 let relative_y = (world_y - min_y) as usize;
                 let world_x = chunk_min_x + local_x as i32;
                 let world_z = chunk_min_z + local_z as i32;
+
+                let (density, interpolated) = match sample {
+                    NoiseSample::Block {
+                        density,
+                        interpolated,
+                    } => (density, interpolated),
+                    NoiseSample::Solid {
+                        material,
+                        in_full_section,
+                    } => {
+                        for (offset, interpolated) in material.iter().enumerate().rev() {
+                            let start = material_column_start
+                                + (relative_y + offset) * material_value_count;
+                            noises.fill_material_ore_vein_values(
+                                &mut material_cache,
+                                interpolated,
+                                world_x,
+                                world_y + offset as i32,
+                                world_z,
+                                &mut material_values[start..start + material_value_count],
+                            );
+                        }
+                        // The positive-density path clears the aquifer's fluid update flag.
+                        // A single call has the same effect as the full run of solid blocks.
+                        aquifer.compute_substance(noises, world_x, world_y, world_z, 1.0);
+                        if !in_full_section {
+                            let cell_height = N::Settings::CELL_HEIGHT;
+                            output.fill_section_column(
+                                local_x, relative_y, local_z, cell_height as usize, default_block_id,
+                            );
+                            let top_y = world_y + cell_height - 1;
+                            ocean_floor_complete = ocean_floor_complete
+                                || ocean_floor_wg.update_for_initial_fill(
+                                    local_x,
+                                    top_y,
+                                    local_z,
+                                    default_block_id,
+                                );
+                            world_surface_complete = world_surface_complete
+                                || world_surface_wg.update_for_initial_fill(
+                                    local_x,
+                                    top_y,
+                                    local_z,
+                                    default_block_id,
+                                );
+                        }
+                        return;
+                    }
+                };
 
                 if material_value_count != 0 && relative_y < material_value_height {
                     let offset = material_column_start + relative_y * material_value_count;
@@ -599,7 +663,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 );
                 match substance {
                     AquiferResult::Solid => {
-                        pending_writes.push((relative_y, default_block_id));
+                        output.set(local_x, relative_y, local_z, default_block_id);
                         ocean_floor_complete = ocean_floor_complete
                             || ocean_floor_wg.update_for_initial_fill(
                                 local_x,
@@ -616,7 +680,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                             );
                     }
                     AquiferResult::Fluid(id) => {
-                        pending_writes.push((relative_y, id));
+                        output.set(local_x, relative_y, local_z, id);
                         ocean_floor_complete = ocean_floor_complete
                             || ocean_floor_wg
                                 .update_for_initial_fill(local_x, world_y, local_z, id);
@@ -635,9 +699,21 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
             },
         );
 
-        // Flush remaining writes
-        if !pending_writes.is_empty() {
-            chunk.write_noise_column(prev_x, prev_z, &pending_writes);
+        output.commit();
+        if solid_sections != 0 {
+            let highest_section = u32::BITS - 1 - solid_sections.leading_zeros();
+            for section in 0..=highest_section {
+                if solid_sections & (1 << section) != 0 {
+                    chunk.fill_noise_section(section as usize, default_block_id);
+                }
+            }
+            let top_y = min_y + (highest_section as i32 + 1) * BlockPalette::SIZE as i32 - 1;
+            for z in 0..BlockPalette::SIZE {
+                for x in 0..BlockPalette::SIZE {
+                    ocean_floor_wg.update_for_initial_fill(x, top_y, z, default_block_id);
+                    world_surface_wg.update_for_initial_fill(x, top_y, z, default_block_id);
+                }
+            }
         }
         chunk.replace_noise_heightmaps(ocean_floor_wg, world_surface_wg);
         chunk.install_post_noise_state(N::wrap_post_noise_state(aquifer, material_ore_vein_values));
@@ -853,17 +929,42 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
 
                     // Below the preliminary surface the rule is mostly
                     // decided by Y and biome class; run it only when not.
-                    let outcome = if y < min_surface_level && preliminary_surface_corners.is_some()
-                    {
+                    let plan = if y < min_surface_level && preliminary_surface_corners.is_some() {
                         biome_col
                             .as_mut()
-                            .map_or(PartialSurfaceOutcome::Evaluate, |col| {
-                                col.below_preliminary_outcome(y)
+                            .map_or(PartialSurfacePlan::EVALUATE, |col| {
+                                col.below_preliminary_plan(y)
                             })
                     } else {
-                        PartialSurfaceOutcome::Evaluate
+                        PartialSurfacePlan::EVALUATE
                     };
-                    match outcome {
+                    material_ore_vein_results.clear();
+                    if (plan.ore_mask != 0 || plan.fallback == PartialSurfaceOutcome::Evaluate)
+                        && let Some(ore_veinifier) = &self.ore_veinifier
+                    {
+                        let offset = relative_y * material_ore_vein_value_count;
+                        if let Some(values) =
+                            material_column.get(offset..offset + material_ore_vein_value_count)
+                            && N::prefilled_material_can_place(values)
+                        {
+                            material_ore_vein_results.resize(material_ore_vein_count, None);
+                            N::fill_prefilled_material_ore_vein_results(
+                                &self.noises,
+                                &mut material_cache,
+                                ore_veinifier,
+                                values,
+                                block_x,
+                                y,
+                                block_z,
+                                &mut material_ore_vein_results,
+                            );
+                            if let Some(state) = plan.first_ore(&material_ore_vein_results) {
+                                pending_writes.push((relative_y, state));
+                                continue;
+                            }
+                        }
+                    }
+                    match plan.fallback {
                         PartialSurfaceOutcome::Keep => continue,
                         PartialSurfaceOutcome::Place(index) => {
                             pending_writes.push((relative_y, surface_rule_block_states[index]));
@@ -879,26 +980,6 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         &mut next_ceiling_stone_y,
                         needs_material_lookup,
                     );
-
-                    material_ore_vein_results.clear();
-                    material_ore_vein_results.resize(material_ore_vein_count, None);
-                    if let Some(ore_veinifier) = &self.ore_veinifier {
-                        let offset = relative_y * material_ore_vein_value_count;
-                        if let Some(values) =
-                            material_column.get(offset..offset + material_ore_vein_value_count)
-                        {
-                            N::fill_prefilled_material_ore_vein_results(
-                                &self.noises,
-                                &mut material_cache,
-                                ore_veinifier,
-                                values,
-                                block_x,
-                                y,
-                                block_z,
-                                &mut material_ore_vein_results,
-                            );
-                        }
-                    }
 
                     let eager_biome_id = if surface_rule_uses_biome && !lazy_surface_rule_biome {
                         biome_col
