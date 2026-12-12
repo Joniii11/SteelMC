@@ -13,6 +13,12 @@
 )]
 
 use std::cmp::Ordering;
+use std::simd::{
+    Simd,
+    cmp::SimdOrd,
+    i16x8, i32x8,
+    num::{SimdInt, SimdUint},
+};
 
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
@@ -241,21 +247,25 @@ fn snapshot_buckets(entries: &[BuildEntry]) -> (i64, Vec<Vec<BuildEntry>>) {
 /// `Vec<FlatNode>`, enabling cache-efficient iteration during search.
 /// The BFS-order layout also means that nodes accessed together during a
 /// search tend to be near each other in memory.
-struct FlatNode {
-    /// Bounding box minimum values for each parameter dimension.
-    mins: [i64; PARAMETER_COUNT],
-    /// Bounding box maximum values for each parameter dimension.
-    maxs: [i64; PARAMETER_COUNT],
+struct FlatNode<Bounds> {
+    bounds: Bounds,
     /// For leaf nodes: index into the values array.
     /// For subtree nodes: `u32::MAX` (sentinel).
     value_index: u32,
     /// Start index of children in the nodes array (subtree only).
     children_start: u32,
-    /// Number of children (0 = leaf, 1..=6 = subtree).
+    /// Number of children, or zero for a leaf.
     children_count: u8,
 }
 
-impl FlatNode {
+struct WideBounds {
+    /// Bounding box minimum values for each parameter dimension.
+    mins: [i64; PARAMETER_COUNT],
+    /// Bounding box maximum values for each parameter dimension.
+    maxs: [i64; PARAMETER_COUNT],
+}
+
+impl WideBounds {
     /// Compute the squared distance from a target point to this node's bounding box.
     ///
     /// Uses branchless `max` operations (compiles to `cmov`) to avoid branch
@@ -271,7 +281,57 @@ impl FlatNode {
         }
         d
     }
+}
 
+const CLIMATE_LANES: usize = 8;
+
+struct CompactBounds {
+    mins: i16x8,
+    maxs: i16x8,
+}
+
+impl CompactBounds {
+    fn from_wide(wide: &WideBounds) -> Option<Self> {
+        Some(Self {
+            mins: Self::pack(&wide.mins)?,
+            maxs: Self::pack(&wide.maxs)?,
+        })
+    }
+
+    fn pack(values: &[i64; PARAMETER_COUNT]) -> Option<i16x8> {
+        let mut packed = [0; CLIMATE_LANES];
+        for (slot, &value) in packed.iter_mut().zip(values) {
+            *slot = i16::try_from(value).ok()?;
+        }
+        Some(Simd::from_array(packed))
+    }
+
+    #[inline]
+    fn distance(&self, target: i32x8) -> i64 {
+        // Widen before subtraction. Every interval distance is at most
+        // u16::MAX, so each square fits u32 and the sum fits i64.
+        let distance = (target - self.maxs.cast::<i32>())
+            .simd_max(self.mins.cast::<i32>() - target)
+            .simd_max(Simd::splat(0))
+            .cast::<u32>();
+        (distance * distance).cast::<u64>().reduce_sum() as i64
+    }
+
+    fn distance_wide(&self, target: &[i64; PARAMETER_COUNT]) -> i64 {
+        let mins = self.mins.as_array();
+        let maxs = self.maxs.as_array();
+        target
+            .iter()
+            .zip(mins.iter().zip(maxs))
+            .map(|(&value, (&lo, &hi))| {
+                let distance = (value - i64::from(hi)).max(i64::from(lo) - value).max(0);
+                distance * distance
+            })
+            .sum()
+    }
+}
+
+impl<B> FlatNode<B> {
     #[inline]
     const fn is_leaf(&self) -> bool {
         self.children_count == 0
@@ -282,10 +342,10 @@ impl FlatNode {
 ///
 /// BFS guarantees that all children of the same parent occupy contiguous
 /// indices, which is the key property for cache-efficient search.
-fn flatten_tree(root: RTreeNode) -> Vec<FlatNode> {
+fn flatten_tree(root: RTreeNode) -> Vec<FlatNode<WideBounds>> {
     use std::collections::VecDeque;
 
-    let mut nodes: Vec<FlatNode> = Vec::new();
+    let mut nodes: Vec<FlatNode<WideBounds>> = Vec::new();
     // Queue of (children_batch, parent_flat_index).
     // Each batch is a Vec of siblings that will be laid out contiguously.
     let mut queue: VecDeque<(Vec<RTreeNode>, Option<u32>)> = VecDeque::new();
@@ -307,8 +367,10 @@ fn flatten_tree(root: RTreeNode) -> Vec<FlatNode> {
                     value_index,
                 } => {
                     nodes.push(FlatNode {
-                        mins: parameter_space.map(|p| p.min),
-                        maxs: parameter_space.map(|p| p.max),
+                        bounds: WideBounds {
+                            mins: parameter_space.map(|p| p.min),
+                            maxs: parameter_space.map(|p| p.max),
+                        },
                         value_index: value_index as u32,
                         children_start: 0,
                         children_count: 0,
@@ -320,8 +382,10 @@ fn flatten_tree(root: RTreeNode) -> Vec<FlatNode> {
                 } => {
                     let children_count = children.len() as u8;
                     nodes.push(FlatNode {
-                        mins: parameter_space.map(|p| p.min),
-                        maxs: parameter_space.map(|p| p.max),
+                        bounds: WideBounds {
+                            mins: parameter_space.map(|p| p.min),
+                            maxs: parameter_space.map(|p| p.max),
+                        },
                         value_index: u32::MAX,
                         children_start: 0, // fixed up when children batch is processed
                         children_count,
@@ -339,10 +403,10 @@ fn flatten_tree(root: RTreeNode) -> Vec<FlatNode> {
 ///
 /// Matches vanilla's `SubTree.search()` which passes the candidate through
 /// recursion and checks the returned leaf distance against the local best.
-fn search_nearest(
-    nodes: &[FlatNode],
-    node: &FlatNode,
-    target: &[i64; PARAMETER_COUNT],
+fn search_nearest<B>(
+    nodes: &[FlatNode<B>],
+    node: &FlatNode<B>,
+    distance: &impl Fn(&B) -> i64,
     best_dist: &mut i64,
     best_idx: &mut Option<u32>,
 ) {
@@ -351,7 +415,7 @@ fn search_nearest(
     let children = &nodes[start..end];
 
     for child in children {
-        let child_dist = child.distance(target);
+        let child_dist = distance(&child.bounds);
         // Vanilla uses strict > for pruning (skips equal distance)
         if *best_dist > child_dist {
             if child.is_leaf() {
@@ -360,7 +424,79 @@ fn search_nearest(
                 *best_idx = Some(child.value_index);
             } else {
                 // Subtree: recurse into children
-                search_nearest(nodes, child, target, best_dist, best_idx);
+                search_nearest(nodes, child, distance, best_dist, best_idx);
+            }
+        }
+    }
+}
+
+enum SearchTree {
+    Compact(Vec<FlatNode<CompactBounds>>),
+    Wide(Vec<FlatNode<WideBounds>>),
+}
+
+impl SearchTree {
+    fn new(nodes: Vec<FlatNode<WideBounds>>) -> Self {
+        let compact: Option<Vec<_>> = nodes
+            .iter()
+            .map(|node| {
+                Some(FlatNode {
+                    bounds: CompactBounds::from_wide(&node.bounds)?,
+                    value_index: node.value_index,
+                    children_start: node.children_start,
+                    children_count: node.children_count,
+                })
+            })
+            .collect();
+        match compact {
+            Some(nodes) => Self::Compact(nodes),
+            None => Self::Wide(nodes),
+        }
+    }
+
+    fn root_leaf(&self) -> Option<usize> {
+        let (is_leaf, value_index) = match self {
+            Self::Compact(nodes) => (nodes[0].is_leaf(), nodes[0].value_index),
+            Self::Wide(nodes) => (nodes[0].is_leaf(), nodes[0].value_index),
+        };
+        is_leaf.then_some(value_index as usize)
+    }
+
+    fn search(
+        &self,
+        target: &[i64; PARAMETER_COUNT],
+        best_dist: &mut i64,
+        best_idx: &mut Option<u32>,
+    ) {
+        match self {
+            Self::Compact(nodes) => {
+                if let Some(target) = CompactBounds::pack(target) {
+                    let target = target.cast::<i32>();
+                    search_nearest(
+                        nodes,
+                        &nodes[0],
+                        &|bounds| bounds.distance(target),
+                        best_dist,
+                        best_idx,
+                    );
+                } else {
+                    search_nearest(
+                        nodes,
+                        &nodes[0],
+                        &|bounds| bounds.distance_wide(target),
+                        best_dist,
+                        best_idx,
+                    );
+                }
+            }
+            Self::Wide(nodes) => {
+                search_nearest(
+                    nodes,
+                    &nodes[0],
+                    &|bounds| bounds.distance(target),
+                    best_dist,
+                    best_idx,
+                );
             }
         }
     }
@@ -375,7 +511,7 @@ pub struct ParameterList<T> {
     /// Cached parameter spaces for each value (for distance computation in lastResult)
     param_spaces: Vec<[Parameter; PARAMETER_COUNT]>,
     /// Flat R-Tree nodes in BFS order. Root is at index 0.
-    nodes: Vec<FlatNode>,
+    nodes: SearchTree,
 }
 
 impl<T> ParameterList<T> {
@@ -402,7 +538,7 @@ impl<T> ParameterList<T> {
             .collect();
 
         let root = build_tree(&mut entries);
-        let nodes = flatten_tree(root);
+        let nodes = SearchTree::new(flatten_tree(root));
 
         Self {
             values,
@@ -432,19 +568,13 @@ impl<T> ParameterList<T> {
     #[must_use]
     pub fn find_value(&self, target: &TargetPoint) -> &T {
         let target_array = target.to_parameter_array();
-        let root = &self.nodes[0];
-        if root.is_leaf() {
-            return &self.values[root.value_index as usize].1;
+        if let Some(index) = self.nodes.root_leaf() {
+            return &self.values[index].1;
         }
         let mut best_dist = i64::MAX;
         let mut best_idx = None;
-        search_nearest(
-            &self.nodes,
-            root,
-            &target_array,
-            &mut best_dist,
-            &mut best_idx,
-        );
+        self.nodes
+            .search(&target_array, &mut best_dist, &mut best_idx);
         &self.values[best_idx.expect("R-Tree search should always find a value") as usize].1
     }
 
@@ -462,11 +592,9 @@ impl<T> ParameterList<T> {
     pub fn find_value_cached(&self, target: &TargetPoint, cache: &mut Option<usize>) -> &T {
         let target_array = target.to_parameter_array();
 
-        let root = &self.nodes[0];
-        if root.is_leaf() {
-            let idx = root.value_index as usize;
-            *cache = Some(idx);
-            return &self.values[idx].1;
+        if let Some(index) = self.nodes.root_leaf() {
+            *cache = Some(index);
+            return &self.values[index].1;
         }
 
         // Compute initial distance from cached last result
@@ -484,13 +612,8 @@ impl<T> ParameterList<T> {
         };
 
         let mut best_idx = init_idx;
-        search_nearest(
-            &self.nodes,
-            root,
-            &target_array,
-            &mut best_dist,
-            &mut best_idx,
-        );
+        self.nodes
+            .search(&target_array, &mut best_dist, &mut best_idx);
         let result_idx = best_idx.expect("R-Tree search should always find a value") as usize;
 
         *cache = Some(result_idx);

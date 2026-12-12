@@ -388,15 +388,15 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         let min_y = self.cell_min_y * cell_height;
         let mut solid_cell_columns = [0; 16];
         let mut solid_sections = 0;
-        if solid_terrain != SolidTerrain::Off
-            && cell_width == 4
+        let solid_geometry = cell_width == 4
             && cell_height == 8
             && min_y == N::Settings::MIN_Y
             && min_y % 16 == 0
             && N::Settings::HEIGHT % 16 == 0
             && (3..=super::solid_sections::MAX_Y_CORNERS).contains(&corners_y)
-            && corners_y % 2 == 1
-        {
+            && corners_y % 2 == 1;
+        let batch_positive_columns = solid_terrain == SolidTerrain::Cells && solid_geometry;
+        if solid_terrain != SolidTerrain::Off && solid_geometry {
             if let Some(channels) = N::solid_section_channels() {
                 let min_x = first_cell_x * cell_width;
                 let min_z = first_cell_z * cell_width;
@@ -429,8 +429,8 @@ impl<N: DimensionNoises> NoiseChunk<N> {
             }
         }
 
-        let vector_density_channels = N::solid_section_channels()
-            .filter(|_| cell_height as usize == DENSITY_Y_LANES);
+        let vector_density_channels =
+            N::solid_section_channels().filter(|_| cell_height as usize == DENSITY_Y_LANES);
         let air_channels = N::final_density_nonpositive_channels();
         let mut air_cells = vec![false; cell_count_y];
         let y_count = cell_height as usize;
@@ -681,8 +681,43 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                             }
 
                             let density_lanes = vector_density_channels.map(|channels| {
-                                Self::combine_overworld_density(&values_by_y, channels)
+                                let mut densities =
+                                    Self::combine_overworld_density(&values_by_y, channels);
+                                if let Some(samples) = &beard_column {
+                                    let start = cell_y_idx * DENSITY_Y_LANES;
+                                    for (density, &beard) in densities
+                                        .iter_mut()
+                                        .zip(&samples[start..start + DENSITY_Y_LANES])
+                                    {
+                                        *density += beard;
+                                    }
+                                }
+                                densities
                             });
+                            if batch_positive_columns
+                                && density_lanes.is_some_and(|densities| {
+                                    f32x8::from_array(densities)
+                                        .simd_gt(f32x8::splat(0.0))
+                                        .all()
+                                })
+                            {
+                                let material_rows = material_height
+                                    .saturating_sub(cell_y_idx * y_count)
+                                    .min(y_count);
+                                // The exact densities already include the beardifier.
+                                // All positive lanes take the aquifer's solid path.
+                                place_block(
+                                    local_x,
+                                    cell_world_y,
+                                    local_z,
+                                    NoiseSample::Solid {
+                                        material: &values_by_y[..material_rows],
+                                        in_full_section: false,
+                                    },
+                                    cache,
+                                );
+                                continue;
+                            }
                             for y_in_cell in (0..cell_height).rev() {
                                 let world_y = cell_world_y + y_in_cell;
                                 let interpolated = &values_by_y[y_in_cell as usize][..interp_count];
@@ -692,7 +727,15 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                                 // quarter_negative, blend_alpha, blend_offset) are x/z-independent;
                                 // only Y matters for YClampedGradient.
                                 let mut density = density_lanes.map_or_else(
-                                    || noises.combine_interpolated(cache, interpolated, 0, world_y, 0),
+                                    || {
+                                        noises.combine_interpolated(
+                                            cache,
+                                            interpolated,
+                                            0,
+                                            world_y,
+                                            0,
+                                        )
+                                    },
                                     |lanes| lanes[y_in_cell as usize],
                                 );
 
@@ -702,7 +745,9 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                                 // would put it inside the squeeze and trilerp it linearly across
                                 // the cell, both of which diverge from vanilla for large beardifier
                                 // values inside a structure's pieces.
-                                if let Some(samples) = &beard_column {
+                                if density_lanes.is_none()
+                                    && let Some(samples) = &beard_column
+                                {
                                     density += samples[cell_y_idx * y_count + y_in_cell as usize];
                                 }
 
@@ -747,8 +792,8 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         let high = f32x8::splat(1.0);
         let clamped = main.simd_lt(low).select(low, main);
         let clamped = clamped.simd_gt(high).select(high, clamped);
-        let surface = clamped / f32x8::splat(2.0)
-            - clamped * clamped * clamped / f32x8::splat(24.0);
+        let surface =
+            clamped / f32x8::splat(2.0) - clamped * clamped * clamped / f32x8::splat(24.0);
         let a = values(ridge_a).abs();
         let b = values(ridge_b).abs();
         let ridge = a.simd_gt(b).select(a, b);
