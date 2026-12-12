@@ -1,10 +1,10 @@
-use crate::chunk::light::light_increase_target;
 use super::{
     BlockPos, BlockStateId, CachedLightBlock, ChunkPos, Direction, LIGHT_BLOCKED,
     LightAxisDirection, LightDirectionSet, LightQueueFlags, MAX_LIGHT_LEVEL, PackedLightQueueEntry,
     SectionPos, SkyLightPropagationContext, get_light_block_into, get_light_opacity,
     light_occlusion_shape, vanilla_blocks,
 };
+use crate::chunk::light::light_increase_target;
 
 impl SkyLightPropagationContext<'_, '_, '_> {
     pub(super) fn process_delayed_increases(&mut self, entries: &[PackedLightQueueEntry]) {
@@ -263,8 +263,10 @@ impl SkyLightPropagationContext<'_, '_, '_> {
             };
 
             for axis_direction in entry.directions().directions() {
-                let neighbor_pos = Self::offset(source_block.block_pos, axis_direction);
-                let Some(neighbor_block) = self.layout.cached_block(neighbor_pos) else {
+                let Some(neighbor_block) = self
+                    .layout
+                    .cached_propagation_neighbor(source_block, axis_direction)
+                else {
                     continue;
                 };
                 if !self.light.has_non_missing(neighbor_block) {
@@ -289,7 +291,7 @@ impl SkyLightPropagationContext<'_, '_, '_> {
                 self.light.set(neighbor_block, target_level);
                 if target_level > 1 {
                     self.enqueue_increase(
-                        neighbor_pos,
+                        neighbor_block.block_pos,
                         target_level,
                         LightDirectionSet::all_except_opposite(axis_direction),
                         flags,
