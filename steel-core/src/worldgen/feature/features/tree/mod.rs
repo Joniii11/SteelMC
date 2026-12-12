@@ -16,6 +16,7 @@ mod foliage;
 mod leaves;
 mod root_system;
 mod roots;
+mod state_properties;
 mod trunk;
 
 /// Places a nested configured feature during tree decoration.

@@ -1,5 +1,4 @@
-use steel_registry::vanilla_block_tags::BlockTag;
-
+use super::state_properties::TreeStateProperties;
 use super::{TreeBounds, TreePlacement};
 use crate::java_block_pos_set::JavaBlockPosSet;
 use crate::worldgen::feature::prelude::*;
@@ -51,10 +50,7 @@ impl FeatureDecorationRunner {
 
             if smallest_distance != 0 {
                 let state = region.get_block_state(pos);
-                if state
-                    .try_get_value(&BlockStateProperties::DISTANCE)
-                    .is_some()
-                {
+                if TreeStateProperties::for_state(state).distance.is_some() {
                     let distance = smallest_distance as u8;
                     Self::set_tree_block(
                         region,
@@ -73,7 +69,7 @@ impl FeatureDecorationRunner {
                 }
 
                 let state = region.get_block_state(neighbor_pos);
-                let Some(distance) = Self::tree_optional_leaf_distance_at(state) else {
+                let Some(distance) = TreeStateProperties::for_state(state).neighbor_distance else {
                     continue;
                 };
                 let new_distance = distance.min((smallest_distance + 1) as u8);
@@ -203,11 +199,12 @@ impl FeatureDecorationRunner {
         state: BlockStateId,
         neighbor_state: BlockStateId,
     ) {
-        if !state.get_block().has_tag(BlockTag::LEAVES) {
+        let properties = TreeStateProperties::for_state(state);
+        if !properties.is_leaf {
             return;
         }
 
-        let Some(distance) = state.try_get_value(&BlockStateProperties::DISTANCE) else {
+        let Some(distance) = properties.distance else {
             return;
         };
 
@@ -215,29 +212,17 @@ impl FeatureDecorationRunner {
             return;
         }
 
-        if state.try_get_value(&BlockStateProperties::WATERLOGGED) == Some(true) {
+        if properties.waterlogged {
             let _ = region.schedule_fluid_tick_default(pos, &vanilla_fluids::WATER, 5);
         }
 
-        let distance_from_neighbor = Self::tree_leaf_distance_at(neighbor_state) + 1;
+        let distance_from_neighbor = TreeStateProperties::for_state(neighbor_state)
+            .neighbor_distance
+            .unwrap_or(LEAF_DISTANCE_LIMIT as u8)
+            + 1;
         if distance_from_neighbor != 1 || distance != distance_from_neighbor {
             let _ = region.schedule_block_tick_default(pos, state.get_block(), 1);
         }
-    }
-
-    fn tree_optional_leaf_distance_at(state: BlockStateId) -> Option<u8> {
-        if state
-            .get_block()
-            .has_tag(BlockTag::PREVENTS_NEARBY_LEAF_DECAY)
-        {
-            return Some(0);
-        }
-
-        state.try_get_value(&BlockStateProperties::DISTANCE)
-    }
-
-    fn tree_leaf_distance_at(state: BlockStateId) -> u8 {
-        Self::tree_optional_leaf_distance_at(state).unwrap_or(7)
     }
 
     fn tree_can_schedule_tick_at(region: &mut impl LevelAccessor, pos: BlockPos) -> bool {
