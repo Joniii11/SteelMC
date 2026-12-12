@@ -18,9 +18,9 @@ use std::{
     sync::{Mutex, OnceLock, PoisonError},
 };
 use steel_extension_api::{
-    ApiResult, BlockPos, CloneSettings, CloneTarget, Difficulty, ExtensionContext, GameMode, Hooks,
-    Operation, OperationState, Server, TemplateState, TemplateStatus, WorldSettings, scheduler,
-    stabby::option::Option as StableOption,
+    ApiResult, BlockPos, CloneSettings, CloneStorage, CloneTarget, Difficulty, ExtensionContext,
+    GameMode, Hooks, Operation, OperationState, Server, TemplateState, TemplateStatus,
+    WorldSettings, scheduler, stabby::option::Option as StableOption,
 };
 
 static LOG: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
@@ -70,7 +70,10 @@ fn spawn(y: &str) -> Result<BlockPos, String> {
 fn run(server: &Server<'_>, words: &[&str]) -> Result<(), String> {
     match words {
         ["load", label, key, path] => {
-            started(label, server.load_world_template((*key).into(), (*path).into()));
+            started(
+                label,
+                server.load_world_template((*key).into(), (*path).into()),
+            );
         }
         ["status", key] => {
             let status: Option<TemplateStatus> = server.world_template_status((*key).into()).into();
@@ -102,6 +105,7 @@ fn run(server: &Server<'_>, words: &[&str]) -> Result<(), String> {
                     (*key).into(),
                     target(which)?,
                     settings,
+                    CloneStorage::Ram,
                 ),
             );
         }
@@ -114,17 +118,15 @@ fn run(server: &Server<'_>, words: &[&str]) -> Result<(), String> {
             };
             started(
                 label,
-                server.create_world(
-                    (*key).into(),
-                    (*generator).into(),
-                    target(which)?,
-                    settings,
-                ),
+                server.create_world((*key).into(), (*generator).into(), target(which)?, settings),
             );
         }
         ["remove", label, key] => started(label, server.remove_world((*key).into())),
         ["removable", key] => {
-            record(&format!("removable:{key}:{}", server.world_is_removable((*key).into())));
+            record(&format!(
+                "removable:{key}:{}",
+                server.world_is_removable((*key).into())
+            ));
         }
         ["poll", label] => {
             let operation = *operations()

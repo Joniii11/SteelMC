@@ -587,11 +587,7 @@ impl Player {
             self.attack_visual_effects_for_profile(entity, visual_kind, magic_boost, is_classic);
             self.set_last_hurt_mob(Some(target));
             self.item_attack_interaction(target, attacking_item, &damage_source, true);
-            self.damage_stats_and_hearts_for_profile(
-                entity,
-                old_entity_living_health,
-                !is_classic,
-            );
+            self.damage_stats_and_hearts_for_profile(entity, old_entity_living_health, !is_classic);
             self.cause_food_exhaustion(if is_classic {
                 crate::combat::CLASSIC_ATTACK_EXHAUSTION
             } else {

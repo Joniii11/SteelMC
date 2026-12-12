@@ -782,13 +782,17 @@ pub trait LivingEntity: Entity {
             damage = f32::MAX;
         }
 
-        let max_no_damage_ticks = self.as_player().map_or(
-            crate::combat::DEFAULT_MAX_NO_DAMAGE_TICKS,
-            |player| player.combat_profile().max_no_damage_ticks,
-        );
-        let Some((took_full_damage, effective_amount)) = self
-            .living_base()
-            .apply_damage_cooldown_with_max(damage, source.bypasses_cooldown(), max_no_damage_ticks)
+        let max_no_damage_ticks = self
+            .as_player()
+            .map_or(crate::combat::DEFAULT_MAX_NO_DAMAGE_TICKS, |player| {
+                player.combat_profile().max_no_damage_ticks
+            });
+        let Some((took_full_damage, effective_amount)) =
+            self.living_base().apply_damage_cooldown_with_max(
+                damage,
+                source.bypasses_cooldown(),
+                max_no_damage_ticks,
+            )
         else {
             return false;
         };

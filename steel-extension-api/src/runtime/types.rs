@@ -4,7 +4,7 @@ use stabby::{option::Option as StableOption, string::String as ApiString};
 #[cfg(feature = "host")]
 use steel_core::entity::entities::BillboardConstraints;
 #[cfg(feature = "host")]
-use steel_core::server::temporary::{CloneOverrides, DomainTarget};
+use steel_core::server::temporary::{CloneOverrides, DomainTarget, RuntimeStorage};
 #[cfg(feature = "host")]
 use steel_utils::{
     BlockPos as CoreBlockPos,
@@ -163,6 +163,17 @@ pub enum CloneTarget {
     /// A loaded domain named by the key's namespace, lasting or temporary and not closing.
     ExistingDomain,
 }
+/// Where a clone keeps its chunks and level data.
+#[stabby::stabby]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloneStorage {
+    /// Nothing is written to disk.
+    Ram,
+    /// Written to its world folder under the save root and saved there. Not reloaded on restart;
+    /// the folder survives removal. Refused when the folder already exists.
+    Disk,
+}
 /// Values that replace a template's defaults for one clone.
 #[stabby::stabby]
 #[derive(Debug, Clone)]
@@ -182,6 +193,15 @@ impl CloneTarget {
         match self {
             Self::NewTemporaryDomain => DomainTarget::NewTemporary,
             Self::ExistingDomain => DomainTarget::Existing,
+        }
+    }
+}
+#[cfg(feature = "host")]
+impl CloneStorage {
+    pub(crate) const fn into_host(self) -> RuntimeStorage {
+        match self {
+            Self::Ram => RuntimeStorage::Ram,
+            Self::Disk => RuntimeStorage::Disk,
         }
     }
 }

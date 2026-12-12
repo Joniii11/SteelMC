@@ -32,6 +32,18 @@ impl WorldSource {
     }
 }
 
+/// Where a runtime world keeps its chunks and level data.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeStorage {
+    /// Nothing is written to disk.
+    #[default]
+    Ram,
+    /// A template clone is written to its default world folder under the save root and saved
+    /// there. The world is not reloaded on restart and its folder survives removal. Refused when
+    /// the folder already exists.
+    Disk,
+}
+
 /// Where a runtime world joins the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DomainTarget {
@@ -46,7 +58,7 @@ pub enum DomainTarget {
     Existing,
 }
 
-/// A RAM-only world to prepare and publish at a tick boundary.
+/// A runtime world to prepare and publish at a tick boundary.
 pub struct RuntimeWorldRequest {
     /// Unique `domain:world` identity.
     pub key: Identifier,
@@ -54,6 +66,8 @@ pub struct RuntimeWorldRequest {
     pub source: WorldSource,
     /// Where the world joins.
     pub target: DomainTarget,
+    /// Where the world keeps its data.
+    pub storage: RuntimeStorage,
     /// World seed.
     pub seed: i64,
     /// Spawn position.
@@ -79,6 +93,7 @@ impl From<TemporaryWorldRequest> for RuntimeWorldRequest {
             } else {
                 DomainTarget::TemporarySibling
             },
+            storage: RuntimeStorage::Ram,
             seed: request.seed,
             spawn: request.spawn,
             spawn_angle: 0.0,

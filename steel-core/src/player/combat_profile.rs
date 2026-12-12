@@ -10,9 +10,7 @@ use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_attributes};
 use steel_utils::Identifier;
 
-use crate::combat::{
-    CLASSIC_ATTACK_SPEED_BONUS, CombatProfile, classic_sword_blocks_attacks,
-};
+use crate::combat::{CLASSIC_ATTACK_SPEED_BONUS, CombatProfile, classic_sword_blocks_attacks};
 use crate::entity::LivingEntity;
 use crate::entity::attribute::{AttributeModifier, AttributeModifierOperation};
 use crate::inventory::container::Container;

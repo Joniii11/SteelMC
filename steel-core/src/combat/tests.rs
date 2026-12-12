@@ -19,8 +19,12 @@ fn mixed_combat_policy_resolves_cross_style_and_preserves_custom_same_style() {
     let modern = CombatProfile::modern();
 
     // Same style always keeps per-player custom knockback values.
-    let same = resolve_combat_profiles(classic_a, Some(classic_b), MixedCombatPolicy::DenyCrossStyle)
-        .expect("same-style combat must not be denied");
+    let same = resolve_combat_profiles(
+        classic_a,
+        Some(classic_b),
+        MixedCombatPolicy::DenyCrossStyle,
+    )
+    .expect("same-style combat must not be denied");
     assert!((same.0.knockback.horizontal - 0.55).abs() < f64::EPSILON);
     assert!((same.1.knockback.horizontal - 0.35).abs() < f64::EPSILON);
 
@@ -42,7 +46,10 @@ fn mixed_combat_policy_resolves_cross_style_and_preserves_custom_same_style() {
     assert_eq!(victim_wins.0.style, CombatStyle::Modern);
     assert_eq!(victim_wins.1.style, CombatStyle::Modern);
 
-    assert!(resolve_combat_profiles(classic_a, Some(modern), MixedCombatPolicy::DenyCrossStyle).is_none());
+    assert!(
+        resolve_combat_profiles(classic_a, Some(modern), MixedCombatPolicy::DenyCrossStyle)
+            .is_none()
+    );
 }
 
 #[test]

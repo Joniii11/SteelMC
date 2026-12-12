@@ -55,6 +55,7 @@ fn retiring_worlds_refuse_every_entry() -> Result<(), String> {
                 spawn: Some(BlockPos::new(0, 80, 0)),
                 ..CloneOverrides::default()
             },
+            RuntimeStorage::Ram,
         )?;
         finish(&server, id).await?;
         let clone = server.worlds.get(&key).ok_or("clone not published")?;
@@ -155,6 +156,7 @@ async fn clone_into(
             spawn: Some(BlockPos::new(0, 80, 0)),
             ..CloneOverrides::default()
         },
+        RuntimeStorage::Ram,
     )?;
     drive(server, id).await?;
     server
@@ -193,6 +195,7 @@ fn removal_is_refused_for_configured_pending_shared_clock_and_closing_worlds() -
                 spawn: Some(BlockPos::new(0, 80, 0)),
                 ..CloneOverrides::default()
             },
+            RuntimeStorage::Ram,
         )?;
         assert!(
             server
@@ -318,6 +321,7 @@ fn players_move_to_the_domain_default_then_the_server_default() -> Result<(), St
                 Identifier::new_static("rm_temp", "fourth"),
                 DomainTarget::Existing,
                 CloneOverrides::default(),
+                RuntimeStorage::Ram,
             )
             .expect_err("a temporary domain without a default world takes no new worlds");
         assert!(error.contains("no default world"), "{error}");

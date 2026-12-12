@@ -98,6 +98,7 @@ use std::sync::atomic::AtomicI32;
 use std::{
     collections::BTreeSet,
     io, mem,
+    path::PathBuf,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
@@ -236,10 +237,6 @@ pub fn test_detach_player(server: &Server, player: &Arc<Player>) {
 ///
 /// Used by Steel tests and by the Flint test adapter.
 #[cfg(any(test, feature = "test-framework"))]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one struct literal initializes every server field"
-)]
 pub async fn test_server_with_worlds_and_config(
     default_domain: String,
     domains: &[ResolvedDomainConfig],
@@ -247,6 +244,33 @@ pub async fn test_server_with_worlds_and_config(
     player_permission_states: PermissionSubjectIndex,
     config: Arc<RuntimeConfig>,
     startup: Option<(RegisteredExtensions, FrozenCommands)>,
+) -> Result<Arc<Server>, String> {
+    test_server_with_save_path(
+        default_domain,
+        domains,
+        loaded_worlds,
+        player_permission_states,
+        config,
+        startup,
+        None,
+    )
+    .await
+}
+
+/// [`test_server_with_worlds_and_config`] with a save root for disk-backed runtime worlds.
+#[cfg(any(test, feature = "test-framework"))]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one struct literal initializes every server field"
+)]
+pub async fn test_server_with_save_path(
+    default_domain: String,
+    domains: &[ResolvedDomainConfig],
+    loaded_worlds: &[Arc<World>],
+    player_permission_states: PermissionSubjectIndex,
+    config: Arc<RuntimeConfig>,
+    startup: Option<(RegisteredExtensions, FrozenCommands)>,
+    save_path: Option<PathBuf>,
 ) -> Result<Arc<Server>, String> {
     let mut worlds = WorldMap::new(default_domain, domains, &[]);
     for world in loaded_worlds {
@@ -311,6 +335,7 @@ pub async fn test_server_with_worlds_and_config(
     }
 
     Ok(Arc::new(Server {
+        save_path,
         temporary_worlds: temporary::TemporaryWorlds::default(),
         world_operations: world_operations::WorldOperations::default(),
         world_templates: templates::WorldTemplates::default(),
@@ -536,6 +561,8 @@ use jobs::teleport::{
 
 /// The main server struct.
 pub struct Server {
+    /// Root of disk saves; absent for test servers built without one.
+    save_path: Option<PathBuf>,
     temporary_worlds: temporary::TemporaryWorlds,
     world_operations: world_operations::WorldOperations,
     world_templates: templates::WorldTemplates,
@@ -985,6 +1012,7 @@ impl Server {
         }
 
         Ok(Server {
+            save_path: Some(resolved_worlds.save_path.clone()),
             temporary_worlds: temporary::TemporaryWorlds::default(),
             world_operations: world_operations::WorldOperations::default(),
             world_templates: templates::WorldTemplates::default(),

@@ -1,6 +1,6 @@
 //! Immutable, shareable snapshot of a saved world that runtime clones read from.
 use std::{
-    fmt,
+    fmt, io,
     path::{Path, PathBuf},
 };
 
@@ -9,13 +9,13 @@ use steel_utils::{ChunkPos, Identifier, types::Difficulty};
 
 use crate::{
     chunk::status::ChunkStatus,
-    chunk_saver::RegionReader,
+    chunk_saver::{RegionManager, RegionReader},
     level_data::{LevelData, SpawnPoint, WorldGenerationSettings},
     worldgen::generator::registry::WorldGeneratorRegistry,
 };
 
 /// Name of the region directory inside a world folder.
-const REGION_DIRECTORY: &str = "region";
+pub const REGION_DIRECTORY: &str = "region";
 
 /// One chunk of a template: its persisted status and compressed `PersistentChunk` bytes
 /// without entities.
@@ -146,6 +146,21 @@ impl WorldTemplate {
     #[must_use]
     pub fn chunk_count(&self) -> usize {
         self.chunks.len()
+    }
+
+    /// Writes every chunk into region files under `region_dir`, without entities.
+    ///
+    /// # Errors
+    /// Returns the first I/O error.
+    pub async fn write_regions(&self, region_dir: &Path) -> io::Result<()> {
+        // ponytail: region file reopened per chunk; batch by region if large templates clone slowly.
+        let regions = RegionManager::new(region_dir);
+        for (pos, chunk) in &self.chunks {
+            regions
+                .save_compressed_chunk(*pos, chunk.status, &chunk.payload)
+                .await?;
+        }
+        regions.close_all().await
     }
 
     /// Bytes held by chunk payloads.

@@ -525,16 +525,21 @@ impl World {
         }))
     }
 
-    /// Cleans up the world by saving all chunks.
-    #[expect(
-        clippy::await_holding_lock,
-        reason = "holding the write lock across await is safe here because it only happens during shutdown"
-    )]
+    /// Cleans up the world by saving level data, chunk tickets and all chunks.
     pub async fn cleanup(&self, total_saved: &mut usize) {
         self.sync_world_border_to_level_data();
-        match self.level_data.write().save().await {
+        let snapshot = self.level_data.write().take_save_snapshot();
+        let saved = match snapshot {
+            Ok(Some(snapshot)) => snapshot.write().await,
+            Ok(None) => Ok(()),
+            Err(e) => Err(e),
+        };
+        match saved {
             Ok(()) => log::info!("World {} level data saved successfully", self.key),
-            Err(e) => log::error!("Failed to save world level data: {e}"),
+            Err(e) => {
+                self.level_data.write().mark_dirty();
+                log::error!("Failed to save world level data: {e}");
+            }
         }
 
         let chunk_tickets = self.chunk_map.persistent_chunk_tickets();

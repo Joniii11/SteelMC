@@ -188,11 +188,10 @@ fn api_to_core_combat_profile(
     })
 }
 
-pub(crate) fn combat_profile(
-    server: &CoreServer,
-    id: PlayerId,
-) -> Result<CombatProfile, String> {
-    with_player(server, id, |p| core_to_api_combat_profile(p.combat_profile()))
+pub(crate) fn combat_profile(server: &CoreServer, id: PlayerId) -> Result<CombatProfile, String> {
+    with_player(server, id, |p| {
+        core_to_api_combat_profile(p.combat_profile())
+    })
 }
 
 pub(crate) fn set_combat_profile(

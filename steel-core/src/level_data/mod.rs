@@ -416,6 +416,27 @@ impl LevelData {
     }
 }
 
+/// Serialized level data ready to write to its `level.toml`.
+pub struct LevelDataSnapshot {
+    path: PathBuf,
+    content: String,
+}
+
+impl LevelDataSnapshot {
+    /// Writes the snapshot to disk.
+    ///
+    /// # Errors
+    /// Returns an error when the file or its parent directory cannot be written.
+    pub async fn write(self) -> io::Result<()> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent).await?;
+        }
+        fs::write(&self.path, self.content).await?;
+        log::debug!("Saved level data to {}", self.path.display());
+        Ok(())
+    }
+}
+
 /// Manages level data persistence for a world.
 pub struct LevelDataManager {
     /// Path to the level.toml file.
@@ -567,17 +588,25 @@ impl LevelDataManager {
 
     /// Saves the level data to disk if it has been modified.
     pub async fn save(&mut self) -> io::Result<()> {
-        if !self.dirty {
-            return Ok(());
+        match self.take_save_snapshot()? {
+            Some(snapshot) => snapshot.write().await,
+            None => Ok(()),
         }
+    }
 
-        let Some(world_path) = &self.path else {
-            self.dirty = false;
-            return Ok(());
-        };
-        if let Some(parent) = world_path.parent() {
-            fs::create_dir_all(parent).await?;
+    /// Serializes dirty level data and clears the dirty flag, so the write can run without
+    /// holding a lock on this manager. Returns `None` when nothing needs writing.
+    ///
+    /// # Errors
+    /// Returns an error when the data cannot be serialized.
+    pub fn take_save_snapshot(&mut self) -> io::Result<Option<LevelDataSnapshot>> {
+        if !self.dirty {
+            return Ok(None);
         }
+        let Some(path) = self.path.clone() else {
+            self.dirty = false;
+            return Ok(None);
+        };
 
         self.data.game_time = self.primary_game_time.as_ref().map(|clock| clock.ticks());
 
@@ -586,11 +615,8 @@ impl LevelDataManager {
 
         let content = toml::to_string_pretty(&self.data)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        fs::write(world_path, content).await?;
         self.dirty = false;
-
-        log::debug!("Saved level data to {}", world_path.display());
-        Ok(())
+        Ok(Some(LevelDataSnapshot { path, content }))
     }
 
     /// Gets the seed.

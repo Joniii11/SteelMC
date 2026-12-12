@@ -3,8 +3,9 @@ use super::HookRegistration;
 use crate::{
     ApiResult, BlockPos, BlockState,
     runtime::{
-        BotInput, CloneSettings, CloneTarget, GameMode, Operation, OperationState, OperationStatus,
-        PlayerId, PlayerInfo, Position, TemplateState, TemplateStatus, WorldSettings,
+        BotInput, CloneSettings, CloneStorage, CloneTarget, GameMode, Operation, OperationState,
+        OperationStatus, PlayerId, PlayerInfo, Position, TemplateState, TemplateStatus,
+        WorldSettings,
         api::{Command, Commands, Server},
     },
 };
@@ -20,7 +21,7 @@ use steel_core::{
     server::{
         Server as CoreServer,
         templates::TemplateEntry,
-        temporary::{RuntimeWorldRequest, TemporaryWorldRequest, WorldSource},
+        temporary::{RuntimeStorage, RuntimeWorldRequest, TemporaryWorldRequest, WorldSource},
         world_operations::WorldOperationId,
     },
 };
@@ -132,6 +133,7 @@ pub(crate) fn create_runtime_world(
                 config: Value::Table(Map::new()),
             },
             target: target.into_host(),
+            storage: RuntimeStorage::Ram,
             seed: settings.seed,
             spawn: super::position(settings.spawn),
             spawn_angle: 0.0,
@@ -175,6 +177,7 @@ pub(crate) fn clone_world(
     name: &str,
     target: CloneTarget,
     settings: CloneSettings,
+    storage: CloneStorage,
 ) -> Result<Operation, String> {
     server
         .clone_world(
@@ -182,6 +185,7 @@ pub(crate) fn clone_world(
             key(name)?,
             target.into_host(),
             settings.into_host(),
+            storage.into_host(),
         )
         .map(|id| Operation { id: id.0 })
 }

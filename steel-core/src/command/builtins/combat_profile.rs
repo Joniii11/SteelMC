@@ -29,37 +29,22 @@ pub(super) fn registration() -> CommandRegistration<CommandSource> {
 fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
     literal("combatprofile")
         .then(
-            literal("get")
-                .executes(get_own_profile)
-                .then(argument("targets", SteelArgumentType::players()).executes(get_target_profiles)),
+            literal("get").executes(get_own_profile).then(
+                argument("targets", SteelArgumentType::players()).executes(get_target_profiles),
+            ),
         )
         .then(
             literal("set")
-                .then(
-                    literal("classic")
-                        .executes(set_own_classic)
-                        .then(
-                            argument("targets", SteelArgumentType::players())
-                                .executes(set_targets_classic),
-                        ),
-                )
-                .then(
-                    literal("modern")
-                        .executes(set_own_modern)
-                        .then(
-                            argument("targets", SteelArgumentType::players())
-                                .executes(set_targets_modern),
-                        ),
-                ),
+                .then(literal("classic").executes(set_own_classic).then(
+                    argument("targets", SteelArgumentType::players()).executes(set_targets_classic),
+                ))
+                .then(literal("modern").executes(set_own_modern).then(
+                    argument("targets", SteelArgumentType::players()).executes(set_targets_modern),
+                )),
         )
-        .then(
-            literal("reset")
-                .executes(reset_own_profile)
-                .then(
-                    argument("targets", SteelArgumentType::players())
-                        .executes(reset_target_profiles),
-                ),
-        )
+        .then(literal("reset").executes(reset_own_profile).then(
+            argument("targets", SteelArgumentType::players()).executes(reset_target_profiles),
+        ))
         .then(literal("edit").then(edit_target_branch()))
 }
 
@@ -162,25 +147,29 @@ fn double_edit_branch(
     max: f64,
     apply: fn(&mut CombatProfile, f64),
 ) -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
-    literal(field).then(argument("value", ArgumentType::double(min, max)).executes(move |ctx| {
-        let value = ctx.double("value")?;
-        if !value.is_finite() {
-            return Err(CommandSyntaxError::dynamic(format!(
-                "Value for '{field}' must be finite"
-            )));
-        }
-        edit_targets(ctx, field, |p| apply(p, value), &format!("{value:.4}"))
-    }))
+    literal(field).then(
+        argument("value", ArgumentType::double(min, max)).executes(move |ctx| {
+            let value = ctx.double("value")?;
+            if !value.is_finite() {
+                return Err(CommandSyntaxError::dynamic(format!(
+                    "Value for '{field}' must be finite"
+                )));
+            }
+            edit_targets(ctx, field, |p| apply(p, value), &format!("{value:.4}"))
+        }),
+    )
 }
 
 fn bool_edit_branch(
     field: &'static str,
     apply: fn(&mut CombatProfile, bool),
 ) -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
-    literal(field).then(argument("value", ArgumentType::bool()).executes(move |ctx| {
-        let value = ctx.boolean("value")?;
-        edit_targets(ctx, field, |p| apply(p, value), &value.to_string())
-    }))
+    literal(field).then(
+        argument("value", ArgumentType::bool()).executes(move |ctx| {
+            let value = ctx.boolean("value")?;
+            edit_targets(ctx, field, |p| apply(p, value), &value.to_string())
+        }),
+    )
 }
 
 fn source_player(
@@ -238,22 +227,28 @@ fn get_target_profiles(
     send_profiles(context.source(), &targets)
 }
 
-fn send_profiles(source: &CommandSource, targets: &[Arc<Player>]) -> Result<i32, CommandSyntaxError> {
+fn send_profiles(
+    source: &CommandSource,
+    targets: &[Arc<Player>],
+) -> Result<i32, CommandSyntaxError> {
     for target in targets {
         let profile = target.combat_profile();
         let message = format_profile_summary(target.gameprofile.name(), &profile);
         source.send_success(&TextComponent::plain(message), false);
     }
-    i32::try_from(targets.len()).map_err(|_| {
-        CommandSyntaxError::dynamic("Target count exceeds the command result range")
-    })
+    i32::try_from(targets.len())
+        .map_err(|_| CommandSyntaxError::dynamic("Target count exceeds the command result range"))
 }
 
 fn set_own_classic(
     context: &SteelCommandContext<CommandSource>,
 ) -> Result<i32, CommandSyntaxError> {
     let player = source_player(context)?;
-    set_style_for_targets(context.source(), slice::from_ref(player), CombatStyle::Classic)
+    set_style_for_targets(
+        context.source(),
+        slice::from_ref(player),
+        CombatStyle::Classic,
+    )
 }
 
 fn set_targets_classic(
@@ -263,11 +258,13 @@ fn set_targets_classic(
     set_style_for_targets(context.source(), &targets, CombatStyle::Classic)
 }
 
-fn set_own_modern(
-    context: &SteelCommandContext<CommandSource>,
-) -> Result<i32, CommandSyntaxError> {
+fn set_own_modern(context: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSyntaxError> {
     let player = source_player(context)?;
-    set_style_for_targets(context.source(), slice::from_ref(player), CombatStyle::Modern)
+    set_style_for_targets(
+        context.source(),
+        slice::from_ref(player),
+        CombatStyle::Modern,
+    )
 }
 
 fn set_targets_modern(
@@ -299,9 +296,8 @@ fn set_style_for_targets(
         ),
     };
     source.send_success(&TextComponent::plain(summary), true);
-    i32::try_from(targets.len()).map_err(|_| {
-        CommandSyntaxError::dynamic("Target count exceeds the command result range")
-    })
+    i32::try_from(targets.len())
+        .map_err(|_| CommandSyntaxError::dynamic("Target count exceeds the command result range"))
 }
 
 fn reset_own_profile(
@@ -336,9 +332,8 @@ fn reset_for_targets(
         ),
     };
     source.send_success(&TextComponent::plain(summary), true);
-    i32::try_from(targets.len()).map_err(|_| {
-        CommandSyntaxError::dynamic("Target count exceeds the command result range")
-    })
+    i32::try_from(targets.len())
+        .map_err(|_| CommandSyntaxError::dynamic("Target count exceeds the command result range"))
 }
 
 fn edit_targets(
@@ -366,9 +361,8 @@ fn edit_targets(
     context
         .source()
         .send_success(&TextComponent::plain(summary), true);
-    i32::try_from(targets.len()).map_err(|_| {
-        CommandSyntaxError::dynamic("Target count exceeds the command result range")
-    })
+    i32::try_from(targets.len())
+        .map_err(|_| CommandSyntaxError::dynamic("Target count exceeds the command result range"))
 }
 
 #[cfg(test)]
@@ -417,7 +411,11 @@ mod tests {
         let set = child(&dispatcher, root, "set");
         for style in ["classic", "modern"] {
             let style_node = child(&dispatcher, set, style);
-            assert!(dispatcher.node(style_node).is_some_and(|n| n.is_executable()));
+            assert!(
+                dispatcher
+                    .node(style_node)
+                    .is_some_and(|n| n.is_executable())
+            );
             let targets = child(&dispatcher, style_node, "targets");
             assert!(dispatcher.node(targets).is_some_and(|n| n.is_executable()));
         }
@@ -425,24 +423,39 @@ mod tests {
         let reset = child(&dispatcher, root, "reset");
         assert!(dispatcher.node(reset).is_some_and(|n| n.is_executable()));
         let reset_targets = child(&dispatcher, reset, "targets");
-        assert!(dispatcher.node(reset_targets).is_some_and(|n| n.is_executable()));
+        assert!(
+            dispatcher
+                .node(reset_targets)
+                .is_some_and(|n| n.is_executable())
+        );
 
         let edit = child(&dispatcher, root, "edit");
         let edit_targets = child(&dispatcher, edit, "targets");
 
-        let friction_val = child(&dispatcher, child(&dispatcher, edit_targets, "friction"), "value");
+        let friction_val = child(
+            &dispatcher,
+            child(&dispatcher, edit_targets, "friction"),
+            "value",
+        );
         assert_eq!(
-            dispatcher.node(friction_val).and_then(|n| n.argument_type()),
+            dispatcher
+                .node(friction_val)
+                .and_then(|n| n.argument_type()),
             Some(&SteelArgumentType::from(ArgumentType::double(
                 MIN_FRICTION,
                 MAX_FRICTION,
             )))
         );
 
-        let horizontal_val =
-            child(&dispatcher, child(&dispatcher, edit_targets, "horizontal"), "value");
+        let horizontal_val = child(
+            &dispatcher,
+            child(&dispatcher, edit_targets, "horizontal"),
+            "value",
+        );
         assert_eq!(
-            dispatcher.node(horizontal_val).and_then(|n| n.argument_type()),
+            dispatcher
+                .node(horizontal_val)
+                .and_then(|n| n.argument_type()),
             Some(&SteelArgumentType::from(ArgumentType::double(
                 0.0,
                 MAX_KNOCKBACK_VALUE,
@@ -468,7 +481,9 @@ mod tests {
             "value",
         );
         assert_eq!(
-            dispatcher.node(sword_block_val).and_then(|n| n.argument_type()),
+            dispatcher
+                .node(sword_block_val)
+                .and_then(|n| n.argument_type()),
             Some(&SteelArgumentType::from(ArgumentType::bool()))
         );
     }
