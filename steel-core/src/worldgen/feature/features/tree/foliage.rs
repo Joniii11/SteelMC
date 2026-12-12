@@ -5,8 +5,7 @@
     reason = "foliage dispatch keeps vanilla variant behavior explicit"
 )]
 
-use steel_registry::vanilla_block_tags::BlockTag;
-
+use super::state_properties::TreeStateProperties;
 use super::{FoliageAttachment, TreePlacement, abs_i32};
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
@@ -1270,14 +1269,7 @@ impl FeatureDecorationRunner {
         placement: &mut TreePlacement,
     ) -> bool {
         let current_state = region.get_block_state(pos);
-        let is_persistent = current_state
-            .try_get_value(&BlockStateProperties::PERSISTENT)
-            .unwrap_or(false);
-        let valid_tree_pos = current_state.is_air()
-            || current_state
-                .get_block()
-                .has_tag(BlockTag::REPLACEABLE_BY_TREES);
-        if is_persistent || !valid_tree_pos {
+        if !TreeStateProperties::for_state(current_state).accepts_foliage {
             return false;
         }
 
