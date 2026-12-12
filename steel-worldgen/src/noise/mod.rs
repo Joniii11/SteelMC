@@ -22,7 +22,9 @@ mod preliminary_surface_store;
 mod simplex_noise;
 mod solid_sections;
 
-pub use aquifer::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
+pub use aquifer::{
+    Aquifer, AquiferFluidStatusCache, AquiferResult, LazyAquifer, preliminary_surface_level,
+};
 pub use beardifier::Beardifier;
 pub use blended_noise::BlendedNoise;
 pub use corner_column_store::CornerColumnStore;

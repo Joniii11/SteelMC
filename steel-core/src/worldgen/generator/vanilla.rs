@@ -27,7 +27,9 @@ use steel_worldgen::density_functions::{
 };
 use steel_worldgen::noise::Beardifier;
 use steel_worldgen::noise::OreVeinifier;
-use steel_worldgen::noise::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
+use steel_worldgen::noise::{
+    Aquifer, AquiferFluidStatusCache, AquiferResult, LazyAquifer, preliminary_surface_level,
+};
 use steel_worldgen::noise::{CornerColumnStore, PreliminarySurfaceStore};
 use steel_worldgen::noise::{NoiseChunk, NoiseSample, SolidTerrain};
 use steel_worldgen::noise_parameters::get_noise_parameters;
@@ -178,6 +180,8 @@ pub struct VanillaGenerator<N: DimensionNoises> {
     splitter: RandomSplitter,
     /// Preliminary surface levels shared by every aquifer this generator builds.
     preliminary_surface: Arc<PreliminarySurfaceStore>,
+    /// Seeded fluid statuses shared by neighboring Noise stages.
+    aquifer_fluid_status: Option<Arc<AquiferFluidStatusCache>>,
     /// boundary corner columns shared with neighbors
     corner_columns: CornerColumnStore,
     /// Ore vein generator for replacing stone with ore blocks.
@@ -276,6 +280,7 @@ impl<N: DimensionNoises> VanillaGenerator<N> {
             noises: Box::new(noises),
             splitter,
             preliminary_surface: Arc::default(),
+            aquifer_fluid_status: N::Settings::AQUIFERS_ENABLED.then(Arc::default),
             corner_columns: CornerColumnStore::default(),
             ore_veinifier,
             surface_system,
@@ -525,6 +530,9 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
             // Aquifer samples at arbitrary (x,z) outside the chunk, so it needs its own cache
             column_cache.clone(),
         );
+        if let Some(cache) = &self.aquifer_fluid_status {
+            aquifer.use_shared_fluid_status(Arc::clone(cache));
+        }
 
         let mut output = NoiseSectionOutput::new(chunk);
         let mut prev_x: usize = usize::MAX;

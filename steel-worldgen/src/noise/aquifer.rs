@@ -19,6 +19,11 @@ use steel_utils::random::{PositionalRandom, Random, RandomSplitter};
 use crate::density::{ColumnCache, DimensionNoises, NoiseSettings};
 use crate::noise::PreliminarySurfaceStore;
 
+mod fluid_status_cache;
+
+pub use fluid_status_cache::AquiferFluidStatusCache;
+use fluid_status_cache::FluidCacheSlot;
+
 /// Deferred [`Aquifer`]. Used by `create_structures` so chunks where no structure
 /// queries the aquifer skip its (expensive) `max_preliminary_surface_level` scan.
 pub struct LazyAquifer<'a, N: DimensionNoises> {
@@ -196,6 +201,8 @@ pub struct Aquifer<N: DimensionNoises> {
     location_cache: Vec<i64>,
     /// Lazily computed fluid statuses per grid cell.
     status_cache: Vec<Option<FluidStatus>>,
+    /// Shared by the chunk fills belonging to one seeded generator.
+    shared_fluid_status: Option<Arc<AquiferFluidStatusCache>>,
     /// Indexed by the grid anchor, shared by every block column in its footprint.
     neighborhood_status: Box<[NeighborhoodStatus]>,
     /// Positional random for grid cell jitter.
@@ -404,6 +411,7 @@ impl<N: DimensionNoises> Aquifer<N> {
             return Self {
                 location_cache: Vec::new(),
                 status_cache: Vec::new(),
+                shared_fluid_status: None,
                 neighborhood_status: Box::new([]),
                 splitter,
                 cache,
@@ -461,6 +469,7 @@ impl<N: DimensionNoises> Aquifer<N> {
         Self {
             location_cache,
             status_cache,
+            shared_fluid_status: None,
             neighborhood_status: vec![NeighborhoodStatus::Unchecked; total].into_boxed_slice(),
             splitter,
             cache,
@@ -898,6 +907,11 @@ impl<N: DimensionNoises> Aquifer<N> {
             .level(noises, &mut self.cache, x, z)
     }
 
+    /// Reuse fluid statuses for centers belonging to the same seed and noise settings.
+    pub fn use_shared_fluid_status(&mut self, cache: Arc<AquiferFluidStatusCache>) {
+        self.shared_fluid_status = Some(cache);
+    }
+
     /// Get or compute the fluid status for the aquifer cell at the given cache index.
     fn get_aquifer_status(&mut self, index: usize, noises: &N) -> FluidStatus {
         if let Some(status) = self.status_cache[index] {
@@ -908,7 +922,27 @@ impl<N: DimensionNoises> Aquifer<N> {
         let x = unpack_x(loc);
         let y = unpack_y(loc);
         let z = unpack_z(loc);
-        let status = self.compute_fluid(x, y, z, noises);
+        // The jitter is smaller than the grid spacing, so the center's grid
+        // coordinates identify the same seeded center in each neighboring chunk.
+        let key = self
+            .shared_fluid_status
+            .as_ref()
+            .and_then(|_| FluidCacheSlot::new(grid_x(x), grid_y(y), grid_z(z)));
+        let shared = self
+            .shared_fluid_status
+            .as_ref()
+            .zip(key)
+            .and_then(|(cache, key)| cache.get(key, self.lava_id, self.default_fluid_id));
+        let status = shared.unwrap_or_else(|| {
+            // Fluid status uses only center coordinates, seeded routers and
+            // preliminary surfaces. The chunk's surface skip threshold is
+            // applied by the caller and does not enter this computation.
+            let status = self.compute_fluid(x, y, z, noises);
+            if let Some((cache, key)) = self.shared_fluid_status.as_ref().zip(key) {
+                cache.store(key, status, self.lava_id, self.default_fluid_id);
+            }
+            status
+        });
         self.status_cache[index] = Some(status);
         status
     }
