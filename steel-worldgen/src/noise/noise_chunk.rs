@@ -9,6 +9,7 @@
 //!
 //! Cell dimensions depend on the dimension's noise settings.
 
+use std::array::from_fn;
 use std::marker::PhantomData;
 use std::simd::{Select, cmp::SimdPartialOrd, f32x4, f32x8, num::SimdFloat};
 
@@ -396,36 +397,37 @@ impl<N: DimensionNoises> NoiseChunk<N> {
             && (3..=super::solid_sections::MAX_Y_CORNERS).contains(&corners_y)
             && corners_y % 2 == 1;
         let batch_positive_columns = solid_terrain == SolidTerrain::Cells && solid_geometry;
-        if solid_terrain != SolidTerrain::Off && solid_geometry {
-            if let Some(channels) = N::solid_section_channels() {
-                let min_x = first_cell_x * cell_width;
-                let min_z = first_cell_z * cell_width;
-                if solid_terrain == SolidTerrain::Cells {
-                    solid_cell_columns = super::solid_sections::certified_cells(
-                        &self.slices,
-                        corners_y,
-                        channels,
-                        min_y,
-                        min_x,
-                        min_z,
-                        beardifier,
-                    );
-                    let common = solid_cell_columns.iter().fold(u64::MAX, |a, b| a & b);
-                    let pairs = common & (common >> 1);
-                    for y in 0..cell_count_y / 2 {
-                        solid_sections |= u32::from(pairs & (1 << (y * 2)) != 0) << y;
-                    }
-                } else {
-                    solid_sections = super::solid_sections::certified_sections(
-                        &self.slices,
-                        corners_y,
-                        channels,
-                        min_y,
-                        min_x,
-                        min_z,
-                        beardifier,
-                    );
+        if solid_terrain != SolidTerrain::Off
+            && solid_geometry
+            && let Some(channels) = N::solid_section_channels()
+        {
+            let min_x = first_cell_x * cell_width;
+            let min_z = first_cell_z * cell_width;
+            if solid_terrain == SolidTerrain::Cells {
+                solid_cell_columns = super::solid_sections::certified_cells(
+                    &self.slices,
+                    corners_y,
+                    channels,
+                    min_y,
+                    min_x,
+                    min_z,
+                    beardifier,
+                );
+                let common = solid_cell_columns.iter().fold(u64::MAX, |a, b| a & b);
+                let pairs = common & (common >> 1);
+                for y in 0..cell_count_y / 2 {
+                    solid_sections |= u32::from(pairs & (1 << (y * 2)) != 0) << y;
                 }
+            } else {
+                solid_sections = super::solid_sections::certified_sections(
+                    &self.slices,
+                    corners_y,
+                    channels,
+                    min_y,
+                    min_x,
+                    min_z,
+                    beardifier,
+                );
             }
         }
 
@@ -785,7 +787,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         rows: &[[f32; MAX_INTERP]; MAX_CELL_HEIGHT],
         [main, toggle, thickness, ridge_a, ridge_b]: [usize; 5],
     ) -> [f32; DENSITY_Y_LANES] {
-        let values = |channel| f32x8::from_array(std::array::from_fn(|y| rows[y][channel]));
+        let values = |channel| f32x8::from_array(from_fn(|y| rows[y][channel]));
         let zero = f32x8::splat(0.0);
         let main = values(main);
         let low = f32x8::splat(-1.0);

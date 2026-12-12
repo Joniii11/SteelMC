@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::{
     cell::Cell,
-    iter,
+    env, iter,
     marker::PhantomData,
     sync::{Arc, OnceLock},
 };
@@ -562,7 +562,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
             && height == chunk.height()
         {
             *SOLID_TERRAIN.get_or_init(|| {
-                match std::env::var("STEEL_WORLDGEN_SOLID_SECTIONS").as_deref() {
+                match env::var("STEEL_WORLDGEN_SOLID_SECTIONS").as_deref() {
                     Ok("1") => SolidTerrain::Sections,
                     Ok("2") => SolidTerrain::Cells,
                     _ => SolidTerrain::Off,

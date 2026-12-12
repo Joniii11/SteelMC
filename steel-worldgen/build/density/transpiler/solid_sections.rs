@@ -25,13 +25,13 @@ pub(super) fn has_solid_section_shape(df: &DensityFunction, input: &TranspilerIn
     if min.op != TwoArgType::Min {
         return false;
     }
-    let Some(DensityFunction::Mapped(main)) = node(&min.argument1) else {
+    let Some(DensityFunction::Mapped(squeezed_density)) = node(&min.argument1) else {
         return false;
     };
     let Some(DensityFunction::RangeChoice(noodle)) = node(&min.argument2) else {
         return false;
     };
-    if main.op != MappedType::Squeeze
+    if squeezed_density.op != MappedType::Squeeze
         || (noodle.min_inclusive as f32).to_bits() != (-1_000_000.0_f32).to_bits()
         || (noodle.max_exclusive as f32).to_bits() != 0.0_f32.to_bits()
         || !is_constant(node(&noodle.when_in_range), 64.0)
@@ -63,7 +63,7 @@ pub(super) fn has_solid_section_shape(df: &DensityFunction, input: &TranspilerIn
         return false;
     }
     [
-        &main.input,
+        &squeezed_density.input,
         &noodle.input,
         &add.argument1,
         &ridge_a.input,
@@ -78,7 +78,7 @@ pub(super) fn has_solid_section_shape(df: &DensityFunction, input: &TranspilerIn
     })
 }
 
-fn is_constant(df: Option<&DensityFunction>, expected: f32) -> bool {
+const fn is_constant(df: Option<&DensityFunction>, expected: f32) -> bool {
     matches!(df, Some(DensityFunction::Constant(value))
         if (value.value as f32).to_bits() == expected.to_bits())
 }

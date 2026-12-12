@@ -1,5 +1,7 @@
 //! Prove that the generated Overworld density is positive throughout cells and sections.
 
+use std::array::from_fn;
+
 use glam::IVec3;
 
 use super::Beardifier;
@@ -57,7 +59,7 @@ pub(super) fn certified_sections(
     }
 
     let plane = |slice: &Slice| {
-        std::array::from_fn::<_, CORNER_COLUMNS, _>(|z| {
+        from_fn::<_, CORNER_COLUMNS, _>(|z| {
             noodle_witnesses(
                 &slice[z * column_size..(z + 1) * column_size],
                 needed_y,
@@ -113,19 +115,19 @@ pub(super) fn certified_cells(
     debug_assert_eq!(slices.len(), CORNER_COLUMNS);
     let column_size = corners_y * MAX_INTERP;
     let plane = |slice: &Slice| {
-        std::array::from_fn::<_, CORNER_COLUMNS, _>(|z| {
+        from_fn::<_, CORNER_COLUMNS, _>(|z| {
             let column = &slice[z * column_size..(z + 1) * column_size];
-            let mut main_y = 0;
-            for (y, corner) in column.chunks_exact(MAX_INTERP).enumerate() {
+            let mut positive_corners = 0;
+            for (y, corner) in column.as_chunks::<MAX_INTERP>().0.iter().enumerate() {
                 let value = corner[main];
                 if value > MARGIN && value <= LIMIT {
-                    main_y |= 1_u64 << y;
+                    positive_corners |= 1_u64 << y;
                 }
             }
             // A witness is useful only at a positive main corner that has a
             // positive vertical neighbor. Complete cells still require all
             // eight corners to share the same witness.
-            let needed_y = main_y & ((main_y >> 1) | (main_y << 1));
+            let needed_y = positive_corners & ((positive_corners >> 1) | (positive_corners << 1));
             noodle_witnesses(column, needed_y, [toggle, thickness, ridge_a, ridge_b])
         })
     };
@@ -160,7 +162,7 @@ fn exclude_affected_cells(
     }
 
     let bottom = min_y + used_y.trailing_zeros() as i32 * 8;
-    let top = min_y + (u64::BITS - used_y.leading_zeros()) as i32 * 8 - 1;
+    let top = min_y + used_y.bit_width() as i32 * 8 - 1;
     if !beardifier.may_affect(
         IVec3::new(min_x, bottom, min_z),
         IVec3::new(min_x + 15, top, min_z + 15),
@@ -197,7 +199,7 @@ fn exclude_affected_cells(
     }
 }
 
-fn section_starts(corners: u64) -> u64 {
+const fn section_starts(corners: u64) -> u64 {
     corners & (corners >> 1) & (corners >> 2) & SECTION_STARTS
 }
 

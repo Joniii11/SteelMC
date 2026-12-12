@@ -207,7 +207,8 @@ impl FeatureDecorationRunner {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "keeps the vanilla ore candidate loop monomorphized without hiding state"
+        clippy::too_many_lines,
+        reason = "keeps the ordered geometry and placement paths together"
     )]
     fn collect_ore_candidates<const PROFILE: bool>(
         sections: &mut WorldGenBulkSectionAccess<'_, '_, '_>,

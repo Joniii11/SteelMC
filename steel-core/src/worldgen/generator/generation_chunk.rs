@@ -1,3 +1,4 @@
+use std::iter::repeat_with;
 use std::marker::PhantomData;
 
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, DowncastType, types::UpdateFlags};
@@ -123,7 +124,7 @@ impl<'a> NoiseSectionOutput<'a> {
     pub(super) fn new(chunk: GenerationChunk<'a, TerrainPhase>) -> Self {
         Self {
             chunk,
-            sections: std::iter::repeat_with(|| None).take(chunk.section_count()).collect(),
+            sections: repeat_with(|| None).take(chunk.section_count()).collect(),
         }
     }
 
