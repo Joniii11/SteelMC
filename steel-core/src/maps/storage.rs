@@ -299,14 +299,14 @@ impl DomainMaps {
         let mut domains = BTreeMap::new();
         for domain in worlds.domain_names() {
             let world = worlds
-                .default_world(domain)
+                .default_world(&domain)
                 .ok_or_else(|| io::Error::other(format!("domain {domain} has no default world")))?;
             // Preloading keeps inventory ticks free of filesystem work.
             let storage = Arc::new(MapStorage::load(&world.saved_data).await?);
             for world in worlds.values().filter(|world| world.domain() == domain) {
                 *world.maps.write() = Arc::clone(&storage);
             }
-            domains.insert(domain.to_owned(), storage);
+            domains.insert(domain, storage);
         }
         Ok(Self { domains })
     }

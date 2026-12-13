@@ -1533,7 +1533,7 @@ fn player_data_carries_entity_state_and_a_first_visit_clears_it() {
             1,
         ));
     assert!(player.base().add_tag("marked".to_owned()));
-    let saved = PersistentPlayerData::from_player(&player);
+    let saved = PersistentPlayerData::from_player(&player).expect("player snapshot should succeed");
 
     player.reset_domain_data_for_first_visit();
     assert!(!has_haste(&player));
@@ -1572,6 +1572,7 @@ fn player_equipment_nbt_leaves_the_main_hand_to_the_inventory() {
     assert!(!equipment.contains("mainhand"));
     assert!(
         PersistentPlayerData::from_player(&player)
+            .expect("player snapshot should succeed")
             .inventory
             .iter()
             .all(|slot| slot.slot == 0),

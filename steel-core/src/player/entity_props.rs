@@ -1,13 +1,13 @@
 //! `Player`'s overrides of the entity properties.
 
+use steel_utils::Downcast as _;
 use steel_utils::TICKS_PER_SECOND;
 
 use super::*;
+use crate::entity::block_seat::BlockSeat;
 use crate::entity::entity;
 use crate::entity::prelude::*;
-use crate::entity::block_seat::BlockSeat;
 use crate::entity::{EntityTable, RiderMove};
-use steel_utils::Downcast as _;
 
 const DIMENSION_CHANGE_COOLDOWN_TICKS: i32 = 10;
 const MIN_TRACKED_FALL_DISTANCE: f64 = 2.0;

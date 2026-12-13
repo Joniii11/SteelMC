@@ -1,8 +1,12 @@
 //! Observe the two HUD surfaces as a vanilla peer receives their updates.
-use super::*;
 use std::{collections::BTreeMap, io::Cursor, time::Duration};
+
+use text_components::{TextComponent, format::Color};
+use tokio::{sync::mpsc, time::timeout};
+use tokio_util::sync::CancellationToken;
+
 use steel_core::{
-    entity::{SharedEntity, next_entity_id},
+    entity::{SharedEntity, next_entity_id, prelude::*},
     player::{
         ClientInformation, PlayerConnection, PlayerSession,
         connection::{JavaConnection, OutboundPacket},
@@ -20,9 +24,8 @@ use steel_utils::{
     serial::{PrefixedRead, ReadFrom},
     text::DisplayResolutor,
 };
-use text_components::{TextComponent, format::Color};
-use tokio::{sync::mpsc, time::timeout};
-use tokio_util::sync::CancellationToken;
+
+use super::*;
 
 const MANA_FONT: &str = "magic:hud/mana";
 const PARTY_FONT: &str = "creatures:hud/party";
@@ -133,9 +136,9 @@ pub(super) async fn shared_scoreboard(
                 )
                 .ok_or("sheep factory missing")?;
             let living = entity.as_living_entity().ok_or("sheep is not living")?;
-            let maximum = living.get_max_health();
+            let maximum = living.max_health();
             living.set_health(maximum * (slot + 1) as f32 / 4.0);
-            health.push(format!("HP: {}/{maximum}", living.get_health()));
+            health.push(format!("HP: {}/{maximum}", living.health()));
             level
                 .try_add_entity(Arc::clone(&entity))
                 .map_err(|error| error.to_string())?;
@@ -206,7 +209,7 @@ pub(super) async fn shared_scoreboard(
         )?;
         let living = deployed.as_living_entity().ok_or("sheep is not living")?;
         living.heal(1.0);
-        let health = format!("HP: {}/{}", living.get_health(), living.get_max_health());
+        let health = format!("HP: {}/{}", living.health(), living.max_health());
         let mut data = actor.data();
         data.set(
             &DataPath::parse("magic:state/mana/maximum")?,
@@ -319,7 +322,7 @@ pub(super) async fn packed_scoreboard(running: &common::Running) -> Result<(), S
 
     let (outgoing, mut incoming) = mpsc::unbounded_channel();
     let id = next_entity_id();
-    let session = Arc::new(PlayerSession::new(10, 10));
+    let session = Arc::new(PlayerSession::new(10, 10, ClientInformation::default()));
     let connection = JavaConnection::new(
         outgoing,
         CancellationToken::new(),
@@ -351,7 +354,7 @@ pub(super) async fn packed_scoreboard(running: &common::Running) -> Result<(), S
             .next()
             .ok_or("missing first creature row in the combined HUD")?,
     );
-    let player = Arc::new(Player::new(
+    let player = Player::new(
         profile,
         Arc::new(PlayerConnection::Java(connection)),
         Arc::clone(&session),
@@ -359,8 +362,7 @@ pub(super) async fn packed_scoreboard(running: &common::Running) -> Result<(), S
         Arc::downgrade(&running.server),
         Arc::new(runtime_config),
         id,
-        ClientInformation::default(),
-    ));
+    );
     if !session.bind_initial_player(&player) {
         return Err("session refused the packed peer".into());
     }
@@ -399,7 +401,7 @@ pub(super) async fn packed_scoreboard(running: &common::Running) -> Result<(), S
             )
             .ok_or("sheep factory missing")?;
         let living = creature.as_living_entity().ok_or("sheep is not living")?;
-        living.set_health(living.get_max_health() / 2.0);
+        living.set_health(living.max_health() / 2.0);
         world
             .try_add_entity(Arc::clone(&creature))
             .map_err(|error| error.to_string())?;

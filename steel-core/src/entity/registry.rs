@@ -1,7 +1,7 @@
 //! Entity registry for creating entity instances.
 
 use std::ops::Deref;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{OnceLock, Weak};
 
 use glam::DVec3;
 use rand::Rng;
@@ -361,10 +361,10 @@ pub fn init_entities() {
         register_spawn_rules(&mut registry);
         for entry in REGISTRY.client_content.entities() {
             registry.register(entry.entity_type, |entity_type, id, position, world| {
-                Arc::new(ExtensionMob::new(entity_type, id, position, world))
+                ExtensionMob::new(entity_type, id, position, world)
             });
             registry.register_load(entry.entity_type, |entity_type, load| {
-                Arc::new(ExtensionMob::from_saved(entity_type, load))
+                ExtensionMob::from_saved(entity_type, load)
             });
         }
         init_mob_hooks();

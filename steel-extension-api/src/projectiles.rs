@@ -25,6 +25,15 @@ pub use api::Impact;
 #[stabby::host_api]
 /// Launch operations and synchronous impact access.
 pub mod api {
+    #[cfg(feature = "host")]
+    use stabby::string::String as ApiString;
+    use stabby::{option::Option as ApiOption, str::Str};
+
+    #[cfg(feature = "host")]
+    use steel_core::entity::{ProjectileHit, prelude::*};
+    #[cfg(feature = "host")]
+    use steel_core::extension::events::EntityInfo as NativeEntityInfo;
+
     use super::ProjectileSpec;
     #[cfg(feature = "host")]
     use crate::host::events::{block_pos, entity_info, face};
@@ -37,13 +46,6 @@ pub mod api {
         events::{EntityInfo, Face},
         items::ItemSpec,
     };
-    #[cfg(feature = "host")]
-    use stabby::string::String as ApiString;
-    use stabby::{option::Option as ApiOption, str::Str};
-    #[cfg(feature = "host")]
-    use steel_core::entity::{Projectile, ProjectileHit, ThrowableItemProjectile};
-    #[cfg(feature = "host")]
-    use steel_core::extension::events::EntityInfo as NativeEntityInfo;
 
     /// Valid only during an impact callback; retain copied identities or player data instead.
     #[opaque]
@@ -91,7 +93,7 @@ pub mod api {
         /// Rendered projectile item, including the data attached when it was launched.
         #[must_use]
         pub fn item(&self) -> ItemSpec {
-            items::to_spec(&self.host().projectile.get_item())
+            items::to_spec(&self.host().projectile.throwable_item().item())
         }
         /// Applies native projectile damage with this exact projectile and shooter as sources.
         pub fn hurt_target(&self, cause: Str<'_>, amount: f32) -> ApiResult<bool> {
@@ -148,7 +150,8 @@ pub mod api {
         pub fn owner(&self) -> ApiOption<EntityInfo> {
             self.host()
                 .projectile
-                .get_owner()
+                .projectile()
+                .owner()
                 .map(|entity| entity_info(&NativeEntityInfo::of(entity.as_ref())))
                 .into()
         }

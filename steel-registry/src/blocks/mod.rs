@@ -12,8 +12,6 @@ pub mod properties;
 pub mod shapes;
 pub mod state_data;
 
-use state_data::BlockStateData;
-
 use std::{slice, sync::OnceLock};
 
 use glam::DVec3;
@@ -27,6 +25,7 @@ use crate::blocks::shapes::ShapeChannel;
 use crate::entity_type::EntityTypeRef;
 use crate::fluid::{FluidRef, FluidState};
 use crate::{RegistryExt, RegistryTags, TagQuery, TaggedRegistryExt};
+use state_data::BlockStateData;
 
 /// Function type for shape lookups. Takes a state offset and returns the shape.
 pub type ShapeFn = fn(u16) -> shapes::VoxelShape;
@@ -285,7 +284,7 @@ impl Block {
             redstone_conductor: StateBooleanData::TRUE,
             fluid_state: StateFluidData::EMPTY,
             randomly_ticking,
-            light_properties: BlockStateData::ByState(opaque_full_block_light_properties),
+            light_properties: BlockStateData::Fixed(BlockLightProperties::OPAQUE_FULL_BLOCK),
             collision_shape: BlockStateData::ByState(full_block_shape),
             support_shape: BlockStateData::ByState(full_block_shape),
             outline_shape: BlockStateData::ByState(full_block_shape),

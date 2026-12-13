@@ -7,8 +7,8 @@ use super::{
     TabListTickStats, TextComponent, Uuid, client_permission_event, command_tree_packet,
     translations,
 };
-use crate::extension::events::{PlayerJoinEvent, PlayerQuitEvent};
 use crate::entity::EntityMethods;
+use crate::extension::events::{PlayerJoinEvent, PlayerQuitEvent};
 use crate::player::chat::OutgoingChatMessage;
 
 impl Server {

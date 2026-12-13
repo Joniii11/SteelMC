@@ -47,8 +47,8 @@ use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
 use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
 use steel_protocol::packets::game::{
     CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
-    CSetDefaultSpawnPosition, CSystemChat, CTabList, CTickingState, CTickingStep,
-    CommonPlayerSpawnInfo, PLAYER_INFO_INIT_ACTIONS, PlayerInfoEntry, RelativeMovement,
+    CSetDefaultSpawnPosition, CSystemChat, CTickingState, CTickingStep, CommonPlayerSpawnInfo,
+    PLAYER_INFO_INIT_ACTIONS, PlayerInfoEntry, RelativeMovement,
 };
 use steel_protocol::utils::ConnectionProtocol;
 use steel_registry::vanilla_game_rules::{
@@ -70,8 +70,8 @@ use crate::chunk::{
     chunk_request::{ChunkRequest, ChunkRequestHandle, ChunkRequestState, ChunkTicketKind},
     status::ChunkStatus,
 };
-use crate::command::FrozenCommands;
 use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
+use crate::command::FrozenCommands;
 use crate::command::brigadier::{StringReader, SuggestionError, Suggestions};
 #[cfg(any(test, feature = "test-framework"))]
 use crate::command::create_registered_dispatcher;
@@ -230,7 +230,6 @@ pub fn test_attach_player(server: &Arc<Server>, player: Arc<Player>) -> Result<(
 /// Releases world/server membership installed by `test_attach_player`.
 #[cfg(any(test, feature = "test-framework"))]
 pub fn test_detach_player(server: &Server, player: &Arc<Player>) {
-    use crate::entity::Entity as _;
     player.stop_riding();
     player.get_world().remove_player_for_world_change(player);
     server.online_players.remove_player_sync(player);

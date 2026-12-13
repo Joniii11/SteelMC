@@ -1,8 +1,16 @@
+use glam::DVec3;
+
+use steel_protocol::packets::game::RelativeMovement;
+use steel_utils::Identifier;
+
 use super::{
     Arc, BlockPos, CLevelEvent, Player, PortalTicketTarget, ResetReason, TeleportPostAction,
     TeleportPostTransition, TeleportTransition, level_events,
 };
 use crate::entity::prelude::*;
+use crate::entity::{SharedEntity, change_entity_world_with_cause};
+use crate::extension::events::PlayerChangedWorldEvent;
+use crate::world::World;
 
 impl Player {
     /// Teleports to an absolute position in any loaded world of this player's domain,
@@ -14,8 +22,9 @@ impl Player {
         rotation: (f32, f32),
         cause: &Identifier,
     ) -> bool {
-        if self.is_sleeping() {
-            self.stop_sleeping();
+        let living = self.living();
+        if living.is_sleeping() {
+            living.stop_sleeping();
         }
         let transition = TeleportTransition {
             target_world: Arc::clone(world),
@@ -28,7 +37,7 @@ impl Player {
             post_transition: TeleportPostTransition::do_nothing(),
         };
         let entity: SharedEntity = Arc::<Self>::clone(self);
-        crate::entity::change_entity_world_with_cause(entity, &transition, cause).is_some()
+        change_entity_world_with_cause(entity, &transition, cause).is_some()
     }
 
     fn apply_post_teleport_transition(&self, post_transition: &TeleportPostTransition) {
@@ -118,7 +127,7 @@ impl Player {
             let from = current_world.key.clone();
             self.fire_event(
                 |events| &events.world_change,
-                |player| crate::extension::events::PlayerChangedWorldEvent { player, from },
+                |player| PlayerChangedWorldEvent { player, from },
             );
         }
         self.apply_post_teleport_transition(&teleport_transition.post_transition);

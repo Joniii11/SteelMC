@@ -1,10 +1,13 @@
 //! Domain-aware loaded worlds. Readers own snapshots so worlds may retire at tick boundaries.
-use crate::config::{ResolvedDomainConfig, ResolvedWorldConfig};
-use crate::world::{DomainEntityDirectory, World};
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 use small_map::FxSmallMap;
-use std::sync::Arc;
+
 use steel_utils::{Identifier, locks::SyncRwLock};
+
+use crate::config::{ResolvedDomainConfig, ResolvedWorldConfig};
+use crate::world::{DomainEntityDirectory, World};
 
 pub(crate) const OVERWORLD_WORLD_NAME: &str = "overworld";
 pub(crate) const NETHER_WORLD_NAME: &str = "the_nether";

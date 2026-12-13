@@ -1,4 +1,12 @@
 //! Admission of ephemeral server-controlled players into actual loaded worlds.
+use std::sync::Arc;
+
+use glam::DVec3;
+use uuid::Uuid;
+
+use steel_registry::game_profile::GameProfile;
+use steel_utils::{ChunkPos, Identifier};
+
 use super::Server;
 use crate::{
     entity::next_entity_id,
@@ -7,11 +15,6 @@ use crate::{
         connection::ServerControlledConnection,
     },
 };
-use glam::DVec3;
-use std::sync::Arc;
-use steel_registry::game_profile::GameProfile;
-use steel_utils::{ChunkPos, Identifier};
-use uuid::Uuid;
 impl Server {
     /// Spawns an ephemeral player bot at a prepared position in a temporary domain.
     /// Bots do not consume client connection slots. Call from a server tick callback
@@ -57,7 +60,7 @@ impl Server {
         let reservation = self
             .try_reserve_player_join(uuid)
             .ok_or("bot UUID admission failed")?;
-        let player = Arc::new(Player::new(
+        let player = Player::new(
             profile,
             Arc::new(PlayerConnection::Other(Box::new(
                 ServerControlledConnection::default(),
@@ -65,13 +68,13 @@ impl Server {
             Arc::new(PlayerSession::new(
                 self.config.chat_spam_threshold_seconds,
                 self.config.command_spam_threshold_seconds,
+                ClientInformation::default(),
             )),
             Arc::clone(&world),
             Arc::downgrade(self),
             Arc::clone(&self.config),
             next_entity_id(),
-            ClientInformation::default(),
-        ));
+        );
         if !player.session.bind_initial_player(&player) {
             return Err("bot session admission failed".into());
         }
@@ -79,7 +82,7 @@ impl Server {
             .map_err(|e| format!("bot admission failed: {e:?}"))?;
         drop(reservation);
         self.apply_cached_or_default_permission_state(&player);
-        player.reset(world, ResetReason::InitialJoin);
+        player.reset_for_initial_join();
         self.sync_tab_list(&player);
         if !player.spawn(position, (0.0, 0.0), ResetReason::InitialJoin) {
             self.queue_player_disconnect(Arc::clone(&player));

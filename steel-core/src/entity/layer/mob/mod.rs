@@ -31,8 +31,6 @@ use steel_registry::{
     vanilla_game_rules, vanilla_items,
 };
 use steel_utils::nbt::NbtValueInput as _;
-
-use crate::entity::ai::flight::FlightControl;
 use steel_utils::random::Random;
 use steel_utils::types::{Difficulty, InteractionHand};
 use steel_utils::{BlockPos, ChunkPos, Downcast as _, Identifier, WorldAabb, axis::Axis};
@@ -43,6 +41,7 @@ use crate::enchantment_helper::{self, EnchantmentDamageContext, EnchantmentPostA
 use crate::entity::ai::control::{
     BodyRotationInput, MoveControlOperation, rotate_if_necessary, rotate_towards,
 };
+use crate::entity::ai::flight::FlightControl;
 use crate::entity::ai::goal::GoalControl;
 use crate::entity::ai::path::{PathType, PathfindingContext};
 use crate::entity::ai::walk::WalkPathEvaluator;
@@ -186,6 +185,9 @@ layer_props! {
         fn is_preventing_player_rest(world: &World, player: &Player) -> bool;
         /// `Mob.customServerAiStep`.
         fn custom_server_ai_step();
+        /// `moveControl.tick()`: mobs with their own `MoveControl` (vanilla
+        /// `SlimeMoveControl`) replace it.
+        fn tick_move_control();
         /// Direct native flight steering, when this mob supports it independently of navigation.
         fn flight_control() -> Option<&dyn FlightControl>;
         /// `Mob.ate`, run after an eating goal consumes a block.
@@ -1633,7 +1635,8 @@ impl<'a> Mob<'a> {
         tick_path_navigation_target(self, &world, game_time, self.can_update_path());
     }
 
-    pub fn tick_move_control(&self) {
+    /// Vanilla `MoveControl.tick`, the default [`MobProps::tick_move_control`].
+    pub fn tick_vanilla_move_control(&self) {
         let move_control = {
             let mut controls = self.mob_base().controls().lock();
             let move_control = controls.move_control;
@@ -1853,6 +1856,11 @@ impl<'a> Mob<'a> {
 
 /// `Mob`'s [`MobProps::custom_server_ai_step`].
 pub const fn custom_server_ai_step<E: Parts>(_entity: &E) {}
+
+/// `Mob`'s [`MobProps::tick_move_control`].
+pub fn tick_move_control<E: Parts>(entity: &E) {
+    entity.mob().tick_vanilla_move_control();
+}
 
 /// `Mob`'s [`MobProps::flight_control`]: none unless a type steers its own flight.
 pub const fn flight_control<E: Parts>(_entity: &E) -> Option<&dyn FlightControl> {

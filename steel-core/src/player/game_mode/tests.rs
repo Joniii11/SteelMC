@@ -68,10 +68,8 @@ fn initial_state_has_no_previous_mode() {
 
 #[test]
 fn destroy_progress_applies_efficiency_haste_and_the_airborne_penalty() {
-    use super::block_breaking::get_destroy_progress;
-    use crate::entity::{Entity as _, LivingEntity as _, MobEffectInstance};
-    use crate::test_support::{TestPlayerBuilder, fresh_test_world};
     use std::sync::Arc;
+
     use steel_registry::{
         data_components::{components::ItemEnchantments, vanilla_components::ENCHANTMENTS},
         init_vanilla_registry,
@@ -79,6 +77,11 @@ fn destroy_progress_applies_efficiency_haste_and_the_airborne_penalty() {
         vanilla_blocks, vanilla_items, vanilla_mob_effects,
     };
     use steel_utils::Identifier;
+
+    use super::block_breaking::get_destroy_progress;
+    use crate::entity::MobEffectInstance;
+    use crate::entity::prelude::*;
+    use crate::test_support::{TestPlayerBuilder, fresh_test_world};
 
     init_vanilla_registry();
     crate::behavior::init_behaviors();
@@ -120,6 +123,8 @@ fn destroy_progress_applies_efficiency_haste_and_the_airborne_penalty() {
     assert!((get_destroy_progress(&player, ore) - plain / 5.0).abs() < 1e-6);
 
     player.base().set_on_ground(true);
-    player.add_mob_effect(MobEffectInstance::new(vanilla_mob_effects::HASTE, 1));
+    player
+        .living()
+        .add_mob_effect(MobEffectInstance::new(vanilla_mob_effects::HASTE, 1));
     assert!((get_destroy_progress(&player, ore) - plain * 1.4).abs() < 1e-5);
 }

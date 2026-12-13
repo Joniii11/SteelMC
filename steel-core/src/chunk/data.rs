@@ -1,5 +1,4 @@
 //! Chunk data retained from generation through Full runtime use.
-use crate::chunk::block_attachment::BlockAttachment;
 use std::fmt::{self, Formatter};
 use std::sync::{
     Arc, OnceLock, Weak,
@@ -24,6 +23,7 @@ use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockEntityCreation};
 use crate::block_entity::{BlockEntityLookup, BlockEntityStorage, SharedBlockEntity};
+use crate::chunk::block_attachment::BlockAttachment;
 use crate::chunk::{
     full_chunk::FullChunkRuntime,
     heightmap::{ChunkHeightmaps, HeightmapType},

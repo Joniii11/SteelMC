@@ -114,9 +114,7 @@ pub trait EntityPersistence: Entity {
 
     /// Returns passenger-save NBT including the entity type id.
     fn nbt_for_passenger_save(&self) -> Option<NbtCompound> {
-        if !self.removal_reason().is_none_or(RemovalReason::should_save)
-            || !self.is_persistent()
-        {
+        if !self.removal_reason().is_none_or(RemovalReason::should_save) || !self.is_persistent() {
             return None;
         }
 

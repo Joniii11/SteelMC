@@ -5,8 +5,6 @@
 
 mod java;
 mod server_controlled;
-pub(crate) use server_controlled::ServerControlledConnection;
-
 use enum_dispatch::enum_dispatch;
 use text_components::TextComponent;
 
@@ -23,6 +21,7 @@ pub use java::{
     JavaTransportWrite, OutboundPacket,
 };
 pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
+pub(crate) use server_controlled::ServerControlledConnection;
 
 /// Client-side settings sent via `SClientInformation` packet.
 /// This is stored separately from the packet struct to allow default initialization.

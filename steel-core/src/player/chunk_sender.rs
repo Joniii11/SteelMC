@@ -9,7 +9,6 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use super::client_blocks::{BlockVisual, ClientBlockDisplays};
 use rayon::{ThreadPool, prelude::*};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -22,6 +21,7 @@ use steel_protocol::utils::ConnectionProtocol;
 use steel_utils::locks::SyncMutex;
 use steel_utils::{ChunkPos, PackedChunkPos};
 
+use super::client_blocks::{BlockVisual, ClientBlockDisplays};
 use crate::{
     chunk::{
         chunk_holder::{ChunkHolder, TickingReadinessSnapshot},

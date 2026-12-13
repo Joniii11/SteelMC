@@ -9,9 +9,9 @@ use steel_registry::{REGISTRY, sound_events, vanilla_blocks};
 
 use super::*;
 use crate::entity::PendingWorldChangeToken;
-use crate::extension::events::PlayerRespawnEvent;
 use crate::entity::living_entity::yaw_towards_spawn_block;
 use crate::entity::prelude::*;
+use crate::extension::events::PlayerRespawnEvent;
 use crate::player::connection::NetworkConnection as _;
 use crate::{
     behavior::{

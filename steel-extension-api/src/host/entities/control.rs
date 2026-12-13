@@ -1,17 +1,20 @@
 //! Adapts guest decisions to the core's generic, cancellable AI controller.
 
-use super::super::{events::entity_info, world_effects::find};
-use crate::{Position, entities::EntityControl, events::EntityInfo, world_effects::EntityId};
-use glam::DVec3;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+use glam::DVec3;
+
 use steel_core::extension::events::EntityInfo as NativeEntityInfo;
 use steel_core::{
-    entity::{MobAiController, SharedEntity},
+    entity::{MobAiController, SharedEntity, prelude::*},
     world::World,
 };
+
+use crate::host::{events::entity_info, world_effects::find};
+use crate::{Position, entities::EntityControl, events::EntityInfo, world_effects::EntityId};
 
 pub(crate) struct ControlAccess<'a> {
     pub world: &'a Arc<World>,
@@ -49,7 +52,7 @@ pub(crate) fn move_to(
     let position = target.position();
     if let Some(pathfinder) = mob.as_pathfinder_mob() {
         mob.mob_base().controls().lock().look_control.set_look_at(
-            DVec3::new(position.x, target.get_eye_y(), position.z),
+            DVec3::new(position.x, target.eye_y(), position.z),
             30.0,
             30.0,
         );
@@ -101,7 +104,7 @@ pub(crate) fn can_melee_attack(
     let mob = access.entity.as_mob().ok_or("entity has no mob AI")?;
     let target = find(access.world, target)?;
     Ok(target.as_living_entity().is_some_and(|living| {
-        mob.is_within_melee_attack_range(living) && mob.has_line_of_sight_cached(target.as_ref())
+        mob.is_within_melee_attack_range(&living) && mob.has_line_of_sight_cached(target.as_ref())
     }))
 }
 

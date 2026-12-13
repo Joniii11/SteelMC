@@ -285,6 +285,10 @@ impl BatEntity {
         self.base().set_y_rot(yaw + rot_diff);
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the table entry fixes the signature"
+    )]
     fn mob_flight_control(&self) -> Option<&dyn FlightControl> {
         Some(self)
     }

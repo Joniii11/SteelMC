@@ -35,7 +35,6 @@ pub mod stats_counter;
 mod tick_state;
 mod title;
 
-use self::attachments::PlayerAttachments;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -89,6 +88,7 @@ use steel_utils::types::{Difficulty, GameType, InteractionHand};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Identifier, UuidExt as _};
 use steel_utils::{entity_events::EntityStatus, locks::Shared, translations};
 
+use self::attachments::PlayerAttachments;
 use crate::behavior::{
     BlockStateBehaviorExt as _, ITEM_BEHAVIORS, InteractionResult, InventoryTickContext,
     ItemBehavior, apply_use_remainder, tick_consumable_use,
@@ -1085,7 +1085,7 @@ impl Player {
         if events.death.is_empty() {
             return message;
         }
-        let Some(player) = self.shared() else {
+        let Some(player) = self.shared_player() else {
             return message;
         };
         let mut event = PlayerDeathEvent { player, message };
@@ -1121,7 +1121,7 @@ impl Player {
         if bus.is_empty() {
             return None;
         }
-        let mut event = build(self.shared()?);
+        let mut event = build(self.shared_player()?);
         bus.fire(&mut event);
         Some(event)
     }
@@ -1153,7 +1153,7 @@ impl Player {
     ///
     /// Used where vanilla call chains only pass `&Player` but an owned handle must be given to
     /// event handlers. Returns `None` while the player is detached from every world.
-    pub(crate) fn shared(&self) -> Option<Arc<Self>> {
+    pub(crate) fn shared_player(&self) -> Option<Arc<Self>> {
         self.get_world()
             .players
             .get_by_uuid(&self.gameprofile.id())

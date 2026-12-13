@@ -16,10 +16,11 @@
 //! }
 //! ```
 #[cfg(feature = "host")]
+use std::sync::Weak;
+
+#[cfg(feature = "host")]
 use super::core_types;
 use super::value::host_value;
-#[cfg(feature = "host")]
-use std::sync::Weak;
 host_value!(block_hit_storage, BlockHit<'a> = &'a core_types::BlockHitResult);
 host_value!(block_loot_context_storage, BlockLootContext<'a> = &'a core_types::BlockLootContext<'a>);
 host_value!(block_place_context_storage, BlockPlaceContext<'a> = &'a core_types::BlockPlaceContext<'a>);
@@ -50,7 +51,7 @@ pub enum BlockInteraction {
     /// Preserve blocks and trigger their reactions.
     TriggerBlock,
 }
-host_value!(projectile_storage, Projectile<'a> = &'a dyn core_types::Projectile);
+host_value!(projectile_storage, Projectile<'a> = &'a core_types::Projectile<'a>);
 host_value!(scheduled_tick_access_storage, ScheduledTickAccess<'a> = &'a dyn core_types::ScheduledTickAccess);
 host_value!(inside_block_effects_storage, InsideBlockEffects<'a> = &'a mut core_types::InsideBlockEffectCollector);
 host_value!(inventory_storage, Inventory<'a> = &'a mut core_types::InventoryAccess; read,reborrow);
@@ -72,6 +73,7 @@ host_value!(
 );
 host_value!(block_storage, Block = core_types::BlockRef);
 host_value!(chest_sounds_storage, ChestSounds = core_types::ChestSounds);
+host_value!(analog_signal_storage, AnalogSignal = core_types::OperationResult<i32>; read);
 host_value!(vector3_storage, Vector3 = core_types::DVec3);
 host_value!(direction_storage, Direction = core_types::Direction);
 host_value!(fall_on_context_storage, FallOnContext<'a> = core_types::EntityFallOnContext<'a>);
@@ -129,7 +131,7 @@ host_value!(growing_plant_head_ref_storage, GrowingPlantHeadRef = &'static dyn c
 host_value!(rail_ref_storage, RailRef = &'static dyn core_types::RailBehavior; read);
 host_value!(random_storage, Random<'a> = &'a mut dyn core_types::Rng);
 host_value!(falling_block_entity_ref_storage, FallingBlockEntityRef<'a> = &'a core_types::FallingBlockEntity);
-host_value!(shared_falling_block_entity_storage, SharedFallingBlockEntity<'a> = &'a core_types::Arc<core_types::FallingBlockEntity>);
+host_value!(shared_falling_block_entity_storage, SharedFallingBlockEntity<'a> = &'a core_types::Arc<dyn core_types::Entity>);
 host_value!(
     damage_source_storage,
     DamageSource = core_types::DamageSource

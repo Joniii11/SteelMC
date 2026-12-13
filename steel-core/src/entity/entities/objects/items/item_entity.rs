@@ -38,6 +38,7 @@ use crate::entity::{
     Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMovementEmission, RemovalReason,
     WeakSelf,
 };
+use crate::extension::events::PlayerPickupItemEvent;
 use crate::inventory::container::Container;
 use crate::physics::MoverType;
 use crate::player::Player;
@@ -680,9 +681,9 @@ impl ItemEntity {
         let cancelled = player
             .fire_event(
                 |events| &events.pickup_item,
-                |picker| crate::extension::events::PlayerPickupItemEvent {
+                |picker| PlayerPickupItemEvent {
                     player: picker,
-                    item: self.get_item(),
+                    item: self.item(),
                     entity_id: self.id(),
                     cancelled: false,
                 },

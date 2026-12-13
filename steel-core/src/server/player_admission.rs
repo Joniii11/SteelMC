@@ -1,9 +1,9 @@
 use std::io;
-use steel_registry::game_profile::GameProfile;
-use steel_utils::translations;
+
 use text_components::TextComponent;
 
-use crate::extension::events::PlayerPreLoginEvent;
+use steel_registry::game_profile::GameProfile;
+use steel_utils::translations;
 
 use super::{
     Arc, CPlayerInfoUpdate, CRemovePlayerInfo, CancellationToken, ClientPacket, ConnectionProtocol,
@@ -12,6 +12,7 @@ use super::{
     Player, PlayerInfoEntry, ResetReason, SegQueue, Server, SyncMutex, Uuid, mpsc,
 };
 use crate::entity::prelude::*;
+use crate::extension::events::PlayerPreLoginEvent;
 
 pub(super) struct PendingPlayerJoin {
     pub(super) player: Arc<Player>,

@@ -25,15 +25,13 @@ use steel_utils::{
 use super::adventure_mode;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockLootContext};
 use crate::block_entity::BlockEntity;
+use crate::entity::Entity;
 use crate::entity::prelude::*;
-use crate::entity::{ActiveMobEffect, Entity};
 use crate::extension::events::BlockBreakEvent;
 use crate::fluid::fluid_state_to_block;
 use crate::player::Player;
 use crate::player::food_data::food_constants;
 use crate::world::{ConditionalBlockSetResult, World, game_event::GameEventContext};
-
-use super::adventure_mode;
 
 mod server_mining;
 use server_mining::ServerMiningTarget;
@@ -563,7 +561,7 @@ fn fire_block_break(
     if events.block_break.is_empty() {
         return Some(true);
     }
-    let Some(player) = player.shared() else {
+    let Some(player) = player.shared_player() else {
         return Some(true);
     };
     let mut event = BlockBreakEvent {
@@ -660,6 +658,7 @@ fn player_destroy_speed(player: &Player, tool: &ItemStack, state: BlockStateId) 
     let mut speed = tool.get_destroy_speed(state);
     let attribute = |attribute| {
         player
+            .living()
             .attributes()
             .lock()
             .get_value(attribute)
@@ -669,15 +668,20 @@ fn player_destroy_speed(player: &Player, tool: &ItemStack, state: BlockStateId) 
         speed += attribute(vanilla_attributes::MINING_EFFICIENCY) + held_mining_efficiency(tool);
     }
     let haste = player
+        .living()
         .mob_effect(vanilla_mob_effects::HASTE)
         .map(|effect| effect.amplifier());
     let conduit = player
+        .living()
         .mob_effect(vanilla_mob_effects::CONDUIT_POWER)
         .map(|effect| effect.amplifier());
     if let Some(amplifier) = haste.max(conduit) {
         speed *= 1.0 + (amplifier + 1) as f32 * 0.2;
     }
-    if let Some(fatigue) = player.mob_effect(vanilla_mob_effects::MINING_FATIGUE) {
+    if let Some(fatigue) = player
+        .living()
+        .mob_effect(vanilla_mob_effects::MINING_FATIGUE)
+    {
         speed *= 0.3_f32.powi(fatigue.amplifier() + 1);
     }
     speed *= attribute(vanilla_attributes::BLOCK_BREAK_SPEED);

@@ -7,13 +7,12 @@ use std::{
 
 use steel_utils::{BlockStateId, Identifier};
 
+use super::{BlockItemDisplay, ClientBlock};
 use crate::{
     Registry, RegistryExt,
     blocks::{Block, BlockRef},
     items::{Item, ItemRef},
 };
-
-use super::{BlockItemDisplay, ClientBlock};
 
 #[cfg(test)]
 mod tests;
@@ -129,6 +128,7 @@ impl Registry {
             fluid_state: template.fluid_state,
             randomly_ticking: template.randomly_ticking,
             light_properties: template.light_properties,
+            map_color: template.map_color,
             collision_shape: template.collision_shape,
             support_shape: template.support_shape,
             outline_shape: template.outline_shape,
@@ -136,6 +136,9 @@ impl Registry {
             interaction_shape: template.interaction_shape,
             visual_shape: template.visual_shape,
             shape_offsets: template.shape_offsets,
+            spawn_rule: template.spawn_rule,
+            spawn_signal_source: template.spawn_signal_source,
+            spawn_land_pathfinding: template.spawn_land_pathfinding,
             id: OnceLock::new(),
         }));
         let id = self.blocks.register(block);

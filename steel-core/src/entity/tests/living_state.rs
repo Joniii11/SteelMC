@@ -55,8 +55,8 @@ fn living_base_tick_decrements_last_hurt_by_player_memory() {
 #[test]
 fn kill_credit_follows_the_player_across_worlds_until_memory_expires() {
     let domain = test_domain("kill_credit", &["source", "target"]);
-    let world = domain.default_world("kill_credit").expect("source world");
-    let target = domain
+    let world = &domain.default_world("kill_credit").expect("source world");
+    let target = &domain
         .get(&Identifier::new_static("kill_credit", "target"))
         .expect("target world");
     let player = TestPlayerBuilder::new(Arc::clone(world), "Attacker", 2).build();

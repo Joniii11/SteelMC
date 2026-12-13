@@ -19,9 +19,7 @@ use crate::command::{
 };
 use crate::entity::prelude::*;
 use crate::{
-    entity::{
-        Entity, EntityAnchor, SharedEntity, change_entity_world_with_cause,
-    },
+    entity::{Entity, EntityAnchor, SharedEntity, change_entity_world_with_cause},
     extension::events::TeleportCause,
     portal::{TeleportPostTransition, TeleportTransition},
     world::World,

@@ -9,9 +9,9 @@ use std::{
     sync::OnceLock,
 };
 
-use steel_registry::REGISTRY;
 use rustc_hash::FxHashMap;
 
+use steel_registry::REGISTRY;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::client_content::client_block_state;
 use steel_utils::{BlockStateId, codec::VarInt, mth::ceil_log2, serial::WriteTo};

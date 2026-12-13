@@ -1,7 +1,6 @@
 //! Public startup command-registration API.
 
 use std::{error::Error, fmt, sync::Arc};
-use steel_utils::locks::SyncMutex;
 
 use glam::DVec3;
 use text_components::TextComponent;
@@ -10,8 +9,8 @@ use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
 };
 use steel_registry::item_stack::ItemStack;
+use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, Identifier};
-use text_components::TextComponent;
 
 use super::{
     brigadier::{

@@ -5,21 +5,20 @@ use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use rustc_hash::FxHashMap;
+
 use steel_registry::{
     blocks::{behavior::PushReaction, block_state_ext::BlockStateExt},
     entity_type::{EntityDimensions, EntityTypeRef},
     vanilla_entities,
     vanilla_entity_data::InteractionEntityData,
 };
-use steel_utils::{
-    BlockPos, BlockStateId, ChunkPos, Direction, DowncastType, DowncastTypeKey, locks::SyncMutex,
-};
+use steel_utils::{BlockPos, BlockStateId, ChunkPos, Direction, locks::SyncMutex};
 
 use crate::{
     behavior::blocks::BedBlock,
     entity::{
-        Entity, EntityBase, EntitySyncedData, LivingEntity as _, RemovalReason, SharedEntity,
-        next_entity_id,
+        Entity, EntityBase, EntityMethods, EntityProps, EntityTable, RemovalReason, SharedEntity,
+        WeakSelf, layer::EntityLayer, next_entity_id, prelude::*,
     },
     player::Player,
     world::World,
@@ -36,16 +35,13 @@ impl BlockSeats {
     }
 }
 
+#[derive(Entity)]
 pub(crate) struct BlockSeat {
     base: EntityBase,
-    data: SyncMutex<InteractionEntityData>,
+    entity_type: EntityTypeRef,
+    entity_data: SyncMutex<InteractionEntityData>,
     anchor: BlockPos,
     state: BlockStateId,
-}
-
-// SAFETY: Steel owns this concrete implementation and its unique key.
-unsafe impl DowncastType for BlockSeat {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/block_seat");
 }
 
 impl BlockSeat {
@@ -54,7 +50,7 @@ impl BlockSeat {
         let Some(world) = self.level() else {
             return;
         };
-        if !Arc::ptr_eq(&world, &player.get_world()) || !Entity::is_alive(player) {
+        if !Arc::ptr_eq(&world, &player.get_world()) || !player.is_alive() {
             return;
         }
         let pos = BedBlock::find_standup_position(&world, player, Direction::North, self.anchor)
@@ -66,39 +62,12 @@ impl BlockSeat {
                     f64::from(above.z()) + 0.5,
                 )
             });
-        if let Err(error) = player.teleport_to(pos) {
+        if let Err(error) = EntityMethods::teleport_to(player, pos) {
             log::warn!("Unable to synchronize chair dismount: {error}");
         }
     }
-}
 
-impl Entity for BlockSeat {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-    fn entity_type(&self) -> EntityTypeRef {
-        &vanilla_entities::INTERACTION
-    }
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.data)
-    }
-    fn is_persistent(&self) -> bool {
-        false
-    }
-    fn no_physics(&self) -> bool {
-        true
-    }
-    fn is_ignoring_block_triggers(&self) -> bool {
-        true
-    }
-    fn piston_push_reaction(&self) -> PushReaction {
-        PushReaction::IgnoreEntity
-    }
-    fn can_ride(&self, _vehicle: &dyn Entity) -> bool {
-        false
-    }
-
-    fn tick(self: Arc<Self>) {
+    fn entity_tick(&self) {
         let Some(world) = self.level() else {
             return;
         };
@@ -119,6 +88,17 @@ impl Entity for BlockSeat {
     }
 }
 
+impl EntityTable for BlockSeat {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: Self::entity_tick,
+        is_persistent: |_| false,
+        is_ignoring_block_triggers: |_| true,
+        piston_push_reaction: |_| PushReaction::IgnoreEntity,
+        ..EntityProps::new()
+    };
+}
+
 impl World {
     /// Mounts a player at an extension-authored entity origin relative to a loaded block.
     /// Passenger attachment offsets are resolved through the actual entity dimensions.
@@ -134,7 +114,7 @@ impl World {
         if !Arc::ptr_eq(self, &player.get_world()) {
             return Err("player is in another world".into());
         }
-        if player.is_passenger() || player.is_sleeping() || !Entity::is_alive(player) {
+        if player.is_passenger() || player.living().is_sleeping() || !player.is_alive() {
             return Ok(false);
         }
         if !player.is_within_block_interaction_range(anchor) {
@@ -168,17 +148,20 @@ impl World {
         data.width.set(0.0);
         data.height.set(0.0);
         data.base.no_gravity.set(true);
-        let seat = Arc::new(BlockSeat {
+        let seat = WeakSelf::build(|this| BlockSeat {
             base: EntityBase::new(
                 next_entity_id(),
                 origin,
                 EntityDimensions::with_default_eye_height(0.0, 0.0),
                 Arc::downgrade(self),
+                this,
             ),
-            data: SyncMutex::new(data),
+            entity_type: &vanilla_entities::INTERACTION,
+            entity_data: SyncMutex::new(data),
             anchor,
             state,
         });
+        seat.base.set_no_physics(true);
         seat.base.set_no_gravity(true);
         seat.base.set_invulnerable(true);
         seat.try_set_position(origin + player.vehicle_attachment_point(seat.as_ref()))

@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 
 use steel_utils::Identifier;
 
+use super::ClientBlock;
 use crate::{
     Registry, RegistryExt,
     blocks::{Block, BlockRef, StateFluidData, StateFluidOverwrite},
@@ -16,8 +17,6 @@ use crate::{
     items::{Item, ItemRef},
     vanilla_blocks, vanilla_fluids,
 };
-
-use super::ClientBlock;
 
 /// Client water colors substituted in the biome cells that contain a fluid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +143,7 @@ impl Registry {
             fluid_state: liquid_fluid_states(source, flowing),
             randomly_ticking: template.randomly_ticking,
             light_properties: template.light_properties,
+            map_color: template.map_color,
             collision_shape: template.collision_shape,
             support_shape: template.support_shape,
             outline_shape: template.outline_shape,
@@ -151,6 +151,9 @@ impl Registry {
             interaction_shape: template.interaction_shape,
             visual_shape: template.visual_shape,
             shape_offsets: template.shape_offsets,
+            spawn_rule: template.spawn_rule,
+            spawn_signal_source: template.spawn_signal_source,
+            spawn_land_pathfinding: template.spawn_land_pathfinding,
             id: OnceLock::new(),
         }));
         let block_id = self.blocks.register(block);

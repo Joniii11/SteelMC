@@ -45,8 +45,8 @@ fn domain_maps_share_ids_across_worlds_and_keep_other_domains_isolated() {
     runtime.block_on(async {
         let _maps = DomainMaps::load(&worlds).await.expect("maps");
         let _other_maps = DomainMaps::load(&other).await.expect("other maps");
-        let first_world = worlds.default_world("map_domain").expect("default world");
-        let second_world = worlds
+        let first_world = &worlds.default_world("map_domain").expect("default world");
+        let second_world = &worlds
             .get(&Identifier::new_static("map_domain", "the_nether"))
             .expect("nether");
         let new_data = |world: &World| {
@@ -60,7 +60,7 @@ fn domain_maps_share_ids_across_worlds_and_keep_other_domains_isolated() {
             &first_data,
             &second_world.get_map_data(first).expect("shared map")
         ));
-        let other_world = other
+        let other_world = &other
             .default_world("other_map_domain")
             .expect("other default world");
         assert!(other_world.get_map_data(first).is_none());

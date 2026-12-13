@@ -3,9 +3,8 @@ use steel_registry::stat::vanilla_stat_types;
 
 use super::{
     Arc, BLOCK_BEHAVIORS, BlockHitResult, Entity, GameType, ITEM_BEHAVIORS, InteractAction,
-    InteractionHand,
-    InteractionResult, InventoryAccess, Player, REGISTRY, SUseItem, UseOnContext, World,
-    adventure_mode, wrap_degrees,
+    InteractionHand, InteractionResult, InventoryAccess, Player, REGISTRY, SUseItem, UseOnContext,
+    World, adventure_mode, wrap_degrees,
 };
 use crate::entity::prelude::*;
 

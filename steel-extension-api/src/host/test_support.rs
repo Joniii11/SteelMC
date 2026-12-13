@@ -4,6 +4,7 @@
 pub(super) mod common;
 
 use std::sync::{Arc, Weak};
+
 use steel_core::{
     chunk::test_support::insert_full_chunk,
     config::RuntimeConfig,
@@ -48,10 +49,11 @@ impl TestPlayerBuilder {
         let session = Arc::new(PlayerSession::new(
             config.chat_spam_threshold_seconds,
             config.command_spam_threshold_seconds,
+            ClientInformation::default(),
         ));
         let profile = GameProfile::new(uuid::Uuid::new_v4(), self.name, Vec::new())
             .expect("test player name should be valid");
-        let player = Arc::new(Player::new(
+        let player = Player::new(
             profile,
             Arc::new(PlayerConnection::Other(Box::new(
                 common::PeerConnection::default(),
@@ -61,8 +63,7 @@ impl TestPlayerBuilder {
             Weak::new(),
             config,
             self.id,
-            ClientInformation::default(),
-        ));
+        );
         assert!(session.bind_initial_player(&player));
         player
     }

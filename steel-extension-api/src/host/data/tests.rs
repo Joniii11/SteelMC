@@ -1,3 +1,15 @@
+use glam::DVec3;
+use simdnbt::owned::NbtCompound;
+use stabby::{abi::IDeterminantProvider, string::String as ApiString};
+
+use steel_core::{
+    bootstrap::init_globals,
+    chunk_saver::{ChunkStorage, PersistentEntity},
+    entity::{ENTITIES, Entity, RemovalReason, prelude::*},
+    player::player_data::PersistentPlayerData,
+};
+use steel_registry::vanilla_entities;
+
 use super::*;
 use crate::{
     ApiResult, Server as ApiServer, World as ApiWorld,
@@ -6,16 +18,6 @@ use crate::{
     host::test_support::{common, fresh_test_world},
     players::Uuid,
 };
-use glam::DVec3;
-use simdnbt::owned::NbtCompound;
-use stabby::{abi::IDeterminantProvider, string::String as ApiString};
-use steel_core::{
-    bootstrap::init_globals,
-    chunk_saver::{ChunkStorage, PersistentEntity},
-    entity::{ENTITIES, Entity, LivingEntity, RemovalReason},
-    player::player_data::PersistentPlayerData,
-};
-use steel_registry::vanilla_entities;
 
 fn api<T: IDeterminantProvider<ApiString>>(result: ApiResult<T>) -> Result<T, String> {
     result
@@ -109,7 +111,7 @@ fn custom_data_survives_native_entity_save_load_and_conversion() -> Result<(), S
     let restored_data = api(ApiWorld::from_host(world).entity_data(identity(restored.as_ref())))?;
     assert_eq!(number(&restored_data, "example:state/energy")?, 17.0);
     let converted = steel_core::entity::convert_mob(
-        restored.as_mob().ok_or("restored mob missing")?,
+        &restored.as_mob().ok_or("restored mob missing")?,
         &vanilla_entities::PIG,
         steel_core::entity::ConversionParams::single(false, false),
         None,
@@ -164,7 +166,7 @@ fn player_and_entity_access_share_data_preserved_by_respawn_and_domain_snapshots
             assert_eq!(number(&player_data, "example:state/energy")?, 15.0);
             snapshot.apply_to_player_without_location(&replacement);
             assert_eq!(replacement.custom_data(), actor.custom_data());
-            actor.set_health(0.0);
+            actor.living().set_health(0.0);
             actor.respawn();
             Ok((player_data.into_host(), entity_data.into_host()))
         })

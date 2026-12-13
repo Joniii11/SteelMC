@@ -38,21 +38,17 @@ use steel_core::player::{
     },
 };
 use steel_core::server::Server;
-use steel_protocol::{
-    packet_reader::TCPNetworkDecoder,
-    packet_traits::{ClientPacket, CompressionInfo, EncodedPacket, ServerPacket},
-    packet_writer::TCPNetworkEncoder,
-    packets::{
-        common::{
-            CDisconnect, CKeepAlive, CResourcePackPush, SClientInformation, SCustomPayload,
-            SKeepAlive, SPingRequest, SResourcePack,
-        },
-        config::SSelectKnownPacks,
-        handshake::{ClientIntent, SClientIntention},
-        login::{CLoginDisconnect, SHello, SKey},
-    },
-    utils::{ConnectionProtocol, PacketError, RawPacket},
+use steel_protocol::packet_reader::TCPNetworkDecoder;
+use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket, ServerPacket};
+use steel_protocol::packet_writer::TCPNetworkEncoder;
+use steel_protocol::packets::common::{
+    CDisconnect, CKeepAlive, CResourcePackPush, SClientInformation, SCustomPayload, SKeepAlive,
+    SPingRequest, SResourcePack,
 };
+use steel_protocol::packets::config::SSelectKnownPacks;
+use steel_protocol::packets::handshake::{ClientIntent, SClientIntention};
+use steel_protocol::packets::login::{CLoginDisconnect, SHello, SKey};
+use steel_protocol::utils::{ConnectionProtocol, PacketError, RawPacket};
 use steel_registry::packets::{
     CURRENT_MC_PROTOCOL, config, handshake, login as login_packets, status,
 };

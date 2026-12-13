@@ -4,8 +4,9 @@
 //! carrier: the spawn packet names the carrier, and the synced data uses the
 //! carrier's layout. Saves, commands, and gameplay keep the registered type.
 
-use steel_utils::Identifier;
 use text_components::TextComponent;
+
+use steel_utils::Identifier;
 
 use crate::{
     Registry, RegistryExt,
@@ -144,8 +145,10 @@ impl Registry {
             update_interval: carrier.update_interval,
             track_deltas: carrier.track_deltas,
             dimensions: carrier.dimensions,
+            baby_dimensions: carrier.baby_dimensions,
             fixed: carrier.fixed,
             mob_category: carrier.mob_category,
+            spawn_placement: carrier.spawn_placement,
             fire_immune: definition.fire_immune,
             summonable: true,
             allowed_in_peaceful: carrier.allowed_in_peaceful,

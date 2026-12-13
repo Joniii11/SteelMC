@@ -345,7 +345,7 @@ impl Server {
         self.command_requests.clear();
         self.packet_processor.close_for_tick().await;
         self.packet_processor.stop();
-        self.extensions.hooks.stop_server(self);
+        self.extensions.hooks.stop_server(&self);
         self.temporary_worlds.cleanup.close();
         self.temporary_worlds.cleanup.wait().await;
         self.finish_required_jobs().await;

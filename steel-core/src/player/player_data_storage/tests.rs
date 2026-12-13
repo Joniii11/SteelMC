@@ -5,6 +5,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use simdnbt::owned::NbtCompound;
 use tokio::fs;
 
 use steel_registry::stat::vanilla_stat_types;
@@ -14,8 +15,8 @@ use steel_registry::{
 };
 
 use crate::bootstrap::init_globals;
-use crate::entity::prelude::*;
 use crate::entity::custom_data::DataPath;
+use crate::entity::prelude::*;
 use crate::entity::{CustomData, DEFAULT_MAX_AIR_SUPPLY, MobEffectInstance};
 use crate::permission::PermissionSet;
 use crate::player::KnownPlayer;
@@ -30,6 +31,7 @@ use crate::player::player_data_storage::permissions::{
 };
 use crate::player::player_data_storage::stats::PlayerStatsFile;
 use crate::player::player_data_storage::*;
+use crate::test_support::{TestPlayerBuilder, fresh_test_world};
 
 fn temp_storage_root(name: &str) -> PathBuf {
     let suffix = SystemTime::now()
@@ -474,8 +476,9 @@ fn player_file_roundtrip_preserves_domain_world_data() {
 
 #[test]
 fn native_and_extension_data_survive_the_binary_player_file() -> io::Result<()> {
-    use crate::entity::custom_data::DataPath;
     use simdnbt::owned::NbtTag;
+
+    use crate::entity::custom_data::DataPath;
     let mut data = sample_player_file(PLAYER_DATA_VERSION).into_persistent()?;
     let mut native = NbtCompound::new();
     native.insert("native_flag", NbtTag::Byte(1));
@@ -489,7 +492,7 @@ fn native_and_extension_data_survive_the_binary_player_file() -> io::Result<()> 
         .set(&creature, NbtTag::Int(2))
         .map_err(io::Error::other)?;
     let file = PlayerDataFile::from_persistent(&data)?;
-    let restored = decode_player_file(&encode_player_file(&file)?)?.into_persistent()?;
+    let restored = decode_current_player_file(&encode_player_file(&file)?).into_persistent()?;
     assert_eq!(
         restored.custom_data.as_compound().byte("native_flag"),
         Some(1)

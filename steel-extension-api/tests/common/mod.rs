@@ -3,7 +3,6 @@
     dead_code,
     reason = "each integration test binary uses a different subset of these helpers"
 )]
-use glam::DVec3;
 use std::slice::from_ref;
 use std::{
     env::{
@@ -19,13 +18,23 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+use glam::DVec3;
+use text_components::TextComponent;
+use tokio::runtime::{Builder, Runtime};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::sleep;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
 use steel_core::config::CompressionInfo;
 use steel_core::{
     bootstrap::init_globals,
     chunk::test_support::insert_full_chunk,
     command::{CommandRegistry, FrozenCommands, sender::CommandSender},
     config::{ResolvedDomainConfig, RuntimeConfig},
-    entity::{Entity, LivingEntity, damage::DamageHistory, next_entity_id},
+    entity::{Entity, damage::DamageHistory, next_entity_id, prelude::*},
     extension::{ExtensionHooks, RegisteredExtensions},
     level_data::{GameTimeSource, WorldGenerationSettings},
     permission::{PermissionKey, PermissionSet, PermissionSubjectIndex, PermissionSubjectState},
@@ -51,13 +60,6 @@ use steel_utils::{
     locks::SyncMutex,
     types::{Difficulty, GameType, UpdateFlags},
 };
-use text_components::TextComponent;
-use tokio::runtime::{Builder, Runtime};
-use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
-use tokio::time::sleep;
-use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 #[derive(Default)]
 pub struct PeerConnection {
@@ -212,7 +214,7 @@ pub async fn until(
         "timed out waiting for {label}: world={}, mode={:?}, health={}, changing={}",
         player.get_world().key,
         player.game_mode(),
-        player.get_health(),
+        player.living().health(),
         player.is_domain_switching()
     ))
 }
@@ -385,10 +387,10 @@ pub async fn start(
     )
     .await?;
     server.tick_rate_manager.write().set_tick_rate(200.0);
-    let session = Arc::new(PlayerSession::new(10, 10));
+    let session = Arc::new(PlayerSession::new(10, 10, ClientInformation::default()));
     let peer = PeerConnection::default();
     let sent_packets = Arc::clone(&peer.sent_packets);
-    let player = Arc::new(Player::new(
+    let player = Player::new(
         GameProfile::new(uuid, name.into(), Vec::new()).map_err(|e| e.to_string())?,
         Arc::new(PlayerConnection::Other(Box::new(peer))),
         Arc::clone(&session),
@@ -396,8 +398,7 @@ pub async fn start(
         Arc::downgrade(&server),
         Arc::clone(&server.config),
         next_entity_id(),
-        ClientInformation::default(),
-    ));
+    );
     if !session.bind_initial_player(&player) {
         return Err("session refused the player".into());
     }

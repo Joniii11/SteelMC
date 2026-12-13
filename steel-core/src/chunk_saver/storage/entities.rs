@@ -5,8 +5,8 @@ use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
 use steel_registry::entity_type::EntityTypeRef;
 
 use super::*;
-use crate::entity::{CustomData, clamp_loaded_entity_position};
 use crate::entity::prelude::*;
+use crate::entity::{CustomData, clamp_loaded_entity_position};
 
 impl ChunkStorage {
     /// Snapshots native state independently of the entity's current persistence owner.

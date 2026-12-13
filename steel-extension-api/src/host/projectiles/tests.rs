@@ -1,20 +1,24 @@
-use super::*;
-use crate::host::test_support::{fresh_test_world, insert_ready_full_chunk};
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use glam::DVec3;
+
 use steel_core::chunk_saver::ChunkStorage;
 use steel_core::{
     behavior::init_behaviors,
-    entity::{entities::SnowballEntity, next_entity_id},
+    entity::{EntityMethods, FromEntityBase, entities::SnowballEntity, next_entity_id},
 };
-use steel_registry::{init_vanilla_registry, vanilla_blocks};
+use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
 use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
+
+use super::*;
+use crate::host::test_support::{fresh_test_world, insert_ready_full_chunk};
 
 struct Hits(Arc<AtomicUsize>);
 impl ImpactHandler for Hits {
     fn on_hit(
         &self,
-        projectile: &Arc<ExtensionProjectile>,
-        _world: &Arc<World>,
+        projectile: &ExtensionProjectile,
+        _world: &Arc<CoreWorld>,
         hit: &ProjectileHit,
     ) {
         assert!(projectile.is_removed());
@@ -36,25 +40,25 @@ fn native_collision_calls_the_handler_once_and_never_saves_callbacks() -> Result
         UpdateFlags::UPDATE_NONE
     ));
     let hits = Arc::new(AtomicUsize::new(0));
-    let projectile = Arc::new(ExtensionProjectile::new(
+    let projectile = ExtensionProjectile::new(
         next_entity_id(),
         DVec3::new(8.5, 65.5, 8.5),
         Arc::downgrade(world),
         0.0,
         100,
         Box::new(Hits(Arc::clone(&hits))),
-    )?);
+    )?;
     projectile.set_velocity(DVec3::X);
     world
         .try_add_entity(Arc::clone(&projectile) as SharedEntity)
         .map_err(|e| e.to_string())?;
     for _ in 0..5 {
-        Arc::clone(&projectile).tick();
+        projectile.tick();
     }
     assert_eq!(hits.load(Ordering::Relaxed), 1);
     assert!(projectile.position().x <= 10.0);
-    assert!(!projectile.is_persistent());
-    assert!(!projectile.can_use_portal(true));
+    assert!(!EntityMethods::is_persistent(projectile.as_ref()));
+    assert!(!EntityMethods::can_use_portal(projectile.as_ref(), true));
     let entity: SharedEntity = projectile;
     assert!(ChunkStorage::entity_tree_to_persistent(&entity).is_none());
     Ok(())
@@ -69,19 +73,19 @@ fn lifetime_allows_the_last_tick_of_movement_without_a_false_impact() -> Result<
     insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let hits = Arc::new(AtomicUsize::new(0));
     let start = DVec3::new(8.5, 70.0, 8.5);
-    let projectile = Arc::new(ExtensionProjectile::new(
+    let projectile = ExtensionProjectile::new(
         next_entity_id(),
         start,
         Arc::downgrade(world),
         0.0,
         1,
         Box::new(Hits(Arc::clone(&hits))),
-    )?);
+    )?;
     projectile.set_velocity(DVec3::X);
     world
         .try_add_entity(Arc::clone(&projectile) as SharedEntity)
         .map_err(|e| e.to_string())?;
-    Arc::clone(&projectile).tick();
+    projectile.tick();
     assert!(projectile.position().x > start.x);
     assert!(projectile.is_removed());
     assert_eq!(hits.load(Ordering::Relaxed), 0);
@@ -100,25 +104,25 @@ fn snowball_client_predicts_the_same_path_between_updates() -> Result<(), String
         insert_ready_full_chunk(server, ChunkPos::new(0, 0));
         insert_ready_full_chunk(client, ChunkPos::new(0, 0));
         let start = DVec3::new(8.5, 75.0, 8.5);
-        let projectile = Arc::new(ExtensionProjectile::new(
+        let projectile = ExtensionProjectile::new(
             next_entity_id(),
             start,
             Arc::downgrade(server),
             gravity,
             100,
             Box::new(Hits(Arc::new(AtomicUsize::new(0)))),
-        )?);
+        )?;
         projectile.set_velocity(DVec3::new(0.1, 0.05, 0.0));
         server
             .try_add_entity(Arc::clone(&projectile) as SharedEntity)
             .map_err(|error| error.to_string())?;
         // The vanilla client instantiates a snowball and assigns its synced metadata.
-        let replica = Arc::new(SnowballEntity::new(
+        let replica = SnowballEntity::new(
             &vanilla_entities::SNOWBALL,
             next_entity_id(),
             start,
             Arc::downgrade(client),
-        ));
+        );
         replica.set_velocity(projectile.velocity());
         replica.set_no_gravity(
             projectile
@@ -130,8 +134,8 @@ fn snowball_client_predicts_the_same_path_between_updates() -> Result<(), String
             .try_add_entity(Arc::clone(&replica) as SharedEntity)
             .map_err(|error| error.to_string())?;
         for tick in 1..=vanilla_entities::SNOWBALL.update_interval {
-            Arc::clone(&projectile).tick();
-            Arc::clone(&replica).tick();
+            projectile.tick();
+            replica.tick();
             assert!(
                 projectile.position().distance(replica.position()) < 1.0e-10,
                 "gravity={gravity}, tick={tick}: client predicts {:?}, server has {:?}",

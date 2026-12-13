@@ -13,16 +13,18 @@ mod scenario;
 #[path = "sheep.rs"]
 mod sheep;
 
+use std::sync::Arc;
+
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 use simdnbt::owned::NbtTag;
-use std::sync::Arc;
+
 use steel_core::entity::custom_data::CustomData;
-use steel_core::entity::{Entity, RemovalReason};
+use steel_core::entity::{Entity, RemovalReason, prelude::*};
 use steel_core::{entity::SharedEntity, world::World};
 use steel_core::{
     entity::custom_data::DataPath,
-    entity::{ENTITIES, LivingEntity, damage::DamageSource},
+    entity::{ENTITIES, damage::DamageSource},
     player::Player,
     server::Server,
 };

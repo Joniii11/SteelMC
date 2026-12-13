@@ -289,8 +289,8 @@ fn saved_location_planning_honors_explicit_world_selection() {
         saved_player.base().set_position_local(saved_position);
         saved_player.set_velocity(saved_velocity);
         saved_player.living().set_health(7.0);
-        let mut saved_data =
-        PersistentPlayerData::from_player(&saved_player).expect("player snapshot should succeed");
+        let mut saved_data = PersistentPlayerData::from_player(&saved_player)
+            .expect("player snapshot should succeed");
         let saved_root_uuid = [3; 16];
         saved_data.root_vehicle = Some(PersistentRootVehicle {
             attach: [4; 16],

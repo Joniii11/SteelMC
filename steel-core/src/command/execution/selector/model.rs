@@ -1,7 +1,8 @@
+use std::sync::Arc;
+
 use super::*;
 use crate::entity::prelude::*;
 use crate::server::Server;
-use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 enum PlayerSelection {

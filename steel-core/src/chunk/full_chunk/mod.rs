@@ -1,5 +1,4 @@
 //! Full-chunk behavior over the common owning [`Chunk`].
-use crate::chunk::block_attachment::BlockAttachment;
 use std::{
     fmt,
     io::Cursor,
@@ -30,6 +29,7 @@ use crate::block_entity::{
     BlockEntity, BlockEntityInsert, BlockEntityLifecycleExt as _, BlockEntityLookup,
     ClearedBlockEntities, DetachedBlockEntity, LifecycleDispatchers, SharedBlockEntity,
 };
+use crate::chunk::block_attachment::BlockAttachment;
 use crate::chunk::{
     Chunk,
     block_entity_listener::{FullChunkGameEventListeners, ListenerSelectionCommit},

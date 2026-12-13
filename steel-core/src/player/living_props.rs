@@ -23,15 +23,19 @@ impl Player {
         });
     }
 
-    pub(super) fn tick_player(&self) {
-        self.advance_tick();
-        // Domain restores and dependency writes are reflected without producer coordination.
+    /// Domain restores and dependency writes are reflected without producer coordination.
+    fn tick_hud(&self) {
         if let Err(error) = self.refresh_hud() {
             log::trace!(
                 "player {} HUD retains its last valid presentation: {error}",
                 self.id()
             );
         }
+    }
+
+    pub(super) fn tick_player(&self) {
+        self.advance_tick();
+        self.tick_hud();
         self.tick_bot_controls();
         self.tick_item_cooldowns();
         self.tick_attack_strength();

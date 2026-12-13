@@ -13,7 +13,7 @@ use crate::command::execution::selector::{
     EntitySelector, parse_entity_selector, suggest_entity_selector,
 };
 use crate::entity::EntityMethods;
-use crate::scoreboard::{ScoreHolder, Scoreboard};
+use crate::scoreboard::ScoreHolder;
 
 /// A score holder expression retained until command execution.
 #[derive(Clone, Debug, PartialEq)]
