@@ -1,5 +1,4 @@
 //! Capture, mint a party ball, throw it, and observe real sheep combat with AI enabled.
-use super::*;
 use steel_core::{
     entity::{Entity, SharedEntity},
     inventory::container::Container,
@@ -7,6 +6,8 @@ use steel_core::{
 };
 use steel_protocol::packets::game::SInteract;
 use steel_registry::data_components::vanilla_components::CUSTOM_DATA;
+
+use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AimInput {
@@ -178,14 +179,14 @@ pub(super) async fn battle(
     common::until(player, "sheep damaging its opponent", || {
         target
             .as_living_entity()
-            .is_some_and(|living| living.get_health() < living.get_max_health())
+            .is_some_and(|living| living.health() < living.max_health())
             || world.game_time() - started > 120
     })
     .await?;
     assert!(
         target
             .as_living_entity()
-            .is_some_and(|living| living.get_health() < living.get_max_health()),
+            .is_some_and(|living| living.health() < living.max_health()),
         "sheep did not attack: input={input:?}, player_rotation={:?}, ally_position={:?}, target_position={:?}",
         player.rotation(),
         ally.1.position(),
@@ -199,7 +200,7 @@ pub(super) async fn battle(
     assert!(
         target
             .as_living_entity()
-            .is_some_and(|living| living.get_health() >= 1.0)
+            .is_some_and(|living| living.health() >= 1.0)
     );
     cleanup(running, world, target).await
 }
@@ -244,7 +245,7 @@ pub(super) async fn weakened_battle(
         1.0
     );
     let living = target.as_living_entity().ok_or("sheep is not living")?;
-    assert_eq!(living.get_health(), living.get_max_health());
+    assert_eq!(living.health(), living.max_health());
     cleanup(running, world, target).await
 }
 

@@ -31,8 +31,9 @@
 use std::io;
 
 use glam::IVec3;
-use steel_utils::{BoundingBox, Identifier, PackedChunkPos};
 use wincode::{SchemaRead, SchemaWrite};
+
+use steel_utils::{BoundingBox, Identifier, PackedChunkPos};
 
 use crate::chunk::status::ChunkStatus;
 

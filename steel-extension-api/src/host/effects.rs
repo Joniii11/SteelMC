@@ -1,13 +1,10 @@
 //! Host side of particles, sounds, potion effects, experience and speeds.
-use super::{parse_block_state, players::find};
-use crate::{
-    PlayerId, Position,
-    effects::{Effect, Particle, SoundCategory},
-};
-use glam::DVec3;
 use std::sync::Arc;
+
+use glam::DVec3;
+
 use steel_core::{
-    entity::{Entity, LivingEntity, MobEffectInstance},
+    entity::{Entity, MobEffectInstance, prelude::*},
     server::Server as CoreServer,
     world::World as CoreWorld,
 };
@@ -22,6 +19,12 @@ use steel_registry::{
     sound_event::SoundEventHolder,
 };
 use steel_utils::{ArgbColor, BlockStateId, DowncastType, Identifier, RgbColor};
+
+use super::{parse_block_state, players::find};
+use crate::{
+    PlayerId, Position,
+    effects::{Effect, Particle, SoundCategory},
+};
 
 fn key(text: &str) -> Result<Identifier, String> {
     text.parse().map_err(|error: &str| error.to_owned())
@@ -187,7 +190,7 @@ pub(crate) fn add_effect(
     effect: &Effect,
 ) -> Result<bool, String> {
     let instance = mob_effect_instance(effect)?;
-    Ok(find(server, id)?.add_mob_effect(instance))
+    Ok(find(server, id)?.living().add_mob_effect(instance))
 }
 
 pub(crate) fn remove_effect(
@@ -196,7 +199,7 @@ pub(crate) fn remove_effect(
     effect: &str,
 ) -> Result<bool, String> {
     let effect = mob_effect(effect)?;
-    Ok(find(server, id)?.remove_mob_effect(effect))
+    Ok(find(server, id)?.living().remove_mob_effect(effect))
 }
 
 pub(crate) fn give_experience(

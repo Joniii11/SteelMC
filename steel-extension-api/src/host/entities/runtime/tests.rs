@@ -3,11 +3,12 @@ const TEST_POLICY: EntityPolicy = EntityPolicy {
     minimum_health: 1.0,
     drop_loot: false,
 };
-use super::*;
-use crate::host::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 use steel_core::player::player_data::PersistentPlayerData;
 use steel_core::{bootstrap::init_globals, entity::next_entity_id};
 use steel_registry::vanilla_entities;
+
+use super::*;
+use crate::host::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
 #[test]
 #[expect(
@@ -56,7 +57,7 @@ fn store_deploy_recall_preserves_native_identity_health_and_dependency_fields() 
         deployed
             .as_living_entity()
             .ok_or("deployed cow should be living")?
-            .get_health(),
+            .health(),
         7.0
     );
     assert!(
@@ -91,7 +92,7 @@ fn store_deploy_recall_preserves_native_identity_health_and_dependency_fields() 
         again
             .as_living_entity()
             .ok_or("deployed cow should be living")?
-            .get_health(),
+            .health(),
         3.0
     );
     assert_eq!(
@@ -225,10 +226,10 @@ fn native_snapshot_restores_attributes_absorption_and_hidden_effects_without_rea
     let loaded = deployed
         .as_living_entity()
         .ok_or("deployed cow should be living")?;
-    assert_eq!(loaded.get_max_health(), 24.0);
-    assert_eq!(loaded.get_health(), 17.0);
+    assert_eq!(loaded.max_health(), 24.0);
+    assert_eq!(loaded.health(), 17.0);
     assert_eq!(
-        loaded.get_absorption_amount(),
+        loaded.absorption_amount(),
         5.0,
         "loading must not grant fresh absorption hearts"
     );
@@ -281,7 +282,7 @@ fn replacement_conversion_after_respawn_keeps_one_owned_entity_and_recalls_the_n
     let replacement = player.new_respawn_replacement(Arc::clone(world), false, false, true);
     drop(player);
     let converted = convert_mob(
-        deployed.as_mob().ok_or("mooshroom must be a mob")?,
+        &deployed.as_mob().ok_or("mooshroom must be a mob")?,
         &vanilla_entities::COW,
         ConversionParams::single(false, false),
         None,
@@ -327,14 +328,14 @@ fn nonliving_item_entity_roundtrips_without_a_health_compound() -> Result<(), St
     let fixture = fresh_test_world("stored_native_item");
     let world = &fixture.world;
     let player = TestPlayerBuilder::new(Arc::clone(world), "Owner", next_entity_id()).build();
-    let original: SharedEntity = Arc::new(ItemEntity::with_item_and_velocity(
+    let original: SharedEntity = ItemEntity::with_item_and_velocity(
         &vanilla_entities::ITEM,
         next_entity_id(),
         DVec3::new(8.5, 65.0, 8.5),
         ItemStack::new(&vanilla_items::DIAMOND),
         DVec3::ZERO,
         Arc::downgrade(world),
-    ));
+    );
     world
         .try_add_entity(Arc::clone(&original))
         .map_err(|e| e.to_string())?;
@@ -360,7 +361,7 @@ fn nonliving_item_entity_roundtrips_without_a_health_compound() -> Result<(), St
         restored
             .downcast_ref::<ItemEntity>()
             .ok_or("item implementation missing")?
-            .get_item()
+            .item()
             .item(),
         &*vanilla_items::DIAMOND
     );

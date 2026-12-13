@@ -1,5 +1,7 @@
 //! Block item behavior implementation.
 
+use std::sync::Arc;
+
 use steel_macros::item_behavior;
 use steel_registry::{
     blocks::{BlockRef, block_state_ext::BlockStateExt, shapes::OffsetVoxelShape},
@@ -9,9 +11,8 @@ use steel_registry::{
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, ItemBehavior};
-use std::sync::Arc;
-
 use crate::entity::Entity;
+use crate::entity::prelude::*;
 use crate::extension::events::BlockPlaceEvent;
 use crate::fluid::{FluidStateExt as _, get_fluid_state};
 use crate::world::game_event::GameEventContext;
@@ -267,7 +268,7 @@ fn fire_block_place(context: &BlockPlaceContext<'_>, state: BlockStateId) -> boo
     if events.block_place.is_empty() {
         return false;
     }
-    let Some(player) = context.player().and_then(Player::shared) else {
+    let Some(player) = context.player().and_then(Player::shared_player) else {
         return false;
     };
     let mut event = BlockPlaceEvent {

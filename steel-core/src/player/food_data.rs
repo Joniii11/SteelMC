@@ -7,8 +7,8 @@ use steel_registry::vanilla_game_rules::NATURAL_HEALTH_REGENERATION;
 use steel_registry::{REGISTRY, vanilla_damage_types};
 use steel_utils::types::Difficulty;
 
-use crate::entity::LivingEntity;
 use crate::entity::damage::DamageSource;
+use crate::entity::prelude::*;
 use crate::player::Player;
 
 /// All food-system constants bundled in one place.
@@ -319,7 +319,7 @@ impl Player {
         if difficulty == Difficulty::Peaceful && natural_regen {
             if tick % 20 == 0 {
                 if self.is_hurt() {
-                    self.heal(1.0);
+                    self.living().heal(1.0);
                 }
 
                 let mut food = self.food_data.lock();
@@ -340,17 +340,14 @@ impl Player {
     /// Ticks food exhaustion, food-based healing, and starvation.
     pub(super) fn tick_food_data(&self) {
         let world = self.get_world();
-        let level_data = world.level_data.read();
-        let difficulty = level_data.data().difficulty;
-        let natural_regen =
-            world.get_game_rule_with_guard(&NATURAL_HEALTH_REGENERATION, &level_data);
+        let difficulty = world.level_data.read().data().difficulty;
+        let natural_regen = world.get_game_rule(&NATURAL_HEALTH_REGENERATION);
         let exhaustion_enabled = REGISTRY
             .game_rules
             .food_exhaustion_rule()
-            .is_none_or(|rule| world.get_game_rule_with_guard(rule, &level_data));
-        drop(level_data);
-        let current_health = self.get_health();
-        let max_health = self.get_max_health();
+            .is_none_or(|rule| world.get_game_rule(rule));
+        let current_health = self.living().health();
+        let max_health = self.living().max_health();
 
         let legacy_regen = self.combat_profile().legacy_regen;
         let mut food = self.food_data.lock();
@@ -372,7 +369,7 @@ impl Player {
                 }
 
                 drop(food);
-                self.heal(amount);
+                self.living().heal(amount);
             }
             FoodTickResult::Starve => {
                 drop(food);
@@ -403,8 +400,8 @@ impl Player {
 
     /// Returns `true` if the player is alive but below max health.
     pub fn is_hurt(&self) -> bool {
-        let health = self.get_health();
-        health > 0.0 && health < self.get_max_health()
+        let health = self.living().health();
+        health > 0.0 && health < self.living().max_health()
     }
 }
 
@@ -416,7 +413,6 @@ mod tests {
     fn player_tick_processes_food_exhaustion_once() {
         use std::sync::Arc;
 
-        use crate::entity::Entity;
         use crate::test_support::{TestPlayerBuilder, fresh_test_world};
 
         let world_fixture = fresh_test_world("player_tick_food_exhaustion");

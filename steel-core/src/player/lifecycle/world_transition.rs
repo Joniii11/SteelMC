@@ -1,4 +1,16 @@
-use super::*;
+use glam::DVec3;
+
+use steel_protocol::packets::game::RelativeMovement;
+use steel_utils::Identifier;
+
+use super::{
+    Arc, BlockPos, CLevelEvent, Player, PortalTicketTarget, ResetReason, TeleportPostAction,
+    TeleportPostTransition, TeleportTransition, level_events,
+};
+use crate::entity::prelude::*;
+use crate::entity::{SharedEntity, change_entity_world_with_cause};
+use crate::extension::events::PlayerChangedWorldEvent;
+use crate::world::World;
 
 impl Player {
     /// Teleports to an absolute position in any loaded world of this player's domain,
@@ -10,8 +22,9 @@ impl Player {
         rotation: (f32, f32),
         cause: &Identifier,
     ) -> bool {
-        if self.is_sleeping() {
-            self.stop_sleeping();
+        let living = self.living();
+        if living.is_sleeping() {
+            living.stop_sleeping();
         }
         let transition = TeleportTransition {
             target_world: Arc::clone(world),
@@ -24,7 +37,7 @@ impl Player {
             post_transition: TeleportPostTransition::do_nothing(),
         };
         let entity: SharedEntity = Arc::<Self>::clone(self);
-        crate::entity::change_entity_world_with_cause(entity, &transition, cause).is_some()
+        change_entity_world_with_cause(entity, &transition, cause).is_some()
     }
 
     fn apply_post_teleport_transition(&self, post_transition: &TeleportPostTransition) {
@@ -56,7 +69,7 @@ impl Player {
         teleport_transition: &TeleportTransition,
     ) -> bool {
         let current_world = self.get_world();
-        let new_world = Arc::clone(&teleport_transition.target_world);
+        let new_world = &teleport_transition.target_world;
         if current_world.domain() != new_world.domain() {
             tracing::error!(
                 entity_id = self.id(),
@@ -78,7 +91,7 @@ impl Player {
         if !teleport_transition.as_passenger {
             self.stop_riding();
         }
-        if Arc::ptr_eq(&current_world, &new_world) {
+        if Arc::ptr_eq(&current_world, new_world) {
             if let Err(error) = self.teleport_with_velocity_packet(
                 position,
                 velocity,
@@ -93,9 +106,12 @@ impl Player {
                     self.id()
                 );
             }
+            self.movement.lock().reset_for_position_sync(position);
             self.reset_flying_ticks();
         } else {
-            self.reset(new_world, ResetReason::WorldChange);
+            if !self.move_to_world(new_world) {
+                return false;
+            }
             if !self.spawn_with_velocity_packet(
                 position,
                 rotation,
@@ -108,12 +124,10 @@ impl Player {
             ) {
                 return false;
             }
-            // Vanilla: PlayerList.sendAllPlayerInfo -> inventoryMenu.sendAllDataToRemote
-            self.send_inventory_to_remote();
             let from = current_world.key.clone();
             self.fire_event(
                 |events| &events.world_change,
-                |player| crate::extension::events::PlayerChangedWorldEvent { player, from },
+                |player| PlayerChangedWorldEvent { player, from },
             );
         }
         self.apply_post_teleport_transition(&teleport_transition.post_transition);

@@ -1,4 +1,5 @@
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_core::entity::Entity;
 use steel_core::{
     chunk_saver::{ChunkStorage, PersistentEntity},
@@ -20,11 +21,8 @@ pub(super) fn snapshot(entity: &SharedEntity) -> Result<NbtCompound, String> {
     record.insert("uuid", NbtTag::String(entity.uuid().to_string().into()));
     if let Some(living) = entity.as_living_entity() {
         let mut gauge = NbtCompound::new();
-        gauge.insert("current", NbtTag::Double(f64::from(living.get_health())));
-        gauge.insert(
-            "maximum",
-            NbtTag::Double(f64::from(living.get_max_health())),
-        );
+        gauge.insert("current", NbtTag::Double(f64::from(living.health())));
+        gauge.insert("maximum", NbtTag::Double(f64::from(living.max_health())));
         record.insert("health", NbtTag::Compound(gauge));
     }
     record.insert("deployed", NbtTag::Byte(1));

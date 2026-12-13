@@ -8,10 +8,7 @@ use crate::{
         TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk, test_runtime_config,
     },
 };
-use crate::{
-    entity::{Entity, LivingEntity},
-    player::connection::NetworkConnection,
-};
+use crate::{entity::prelude::*, player::connection::NetworkConnection};
 use std::slice::from_ref;
 use steel_registry::vanilla_blocks;
 use steel_utils::{ChunkPos, types::UpdateFlags};
@@ -101,7 +98,7 @@ async fn drive(server: &Arc<Server>, id: WorldOperationId) -> Result<Identifier,
                         p.get_world().key.to_string(),
                         p.is_world_change_pending(),
                         p.connection.closed(),
-                        p.get_health(),
+                        p.living().health(),
                     )
                 })
                 .collect();

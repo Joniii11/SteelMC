@@ -11,12 +11,12 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_fluid_tags::FluidTag;
+use steel_registry::vanilla_items;
 use steel_utils::BlockPos;
 use steel_utils::BlockStateId;
 use steel_utils::types::UpdateFlags;
 
-use steel_registry::vanilla_items;
-
+use super::BubbleColumnBlock;
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::behavior::block::{BlockBehavior, PickupResult};
 use crate::behavior::context::BlockPlaceContext;
@@ -24,8 +24,6 @@ use crate::entity::ai::path::PathComputationType;
 use crate::fluid::is_lava_fluid;
 use crate::player::Player;
 use crate::world::{ConditionalBlockSetResult, ScheduledTickAccess, World};
-
-use super::BubbleColumnBlock;
 
 /// Behavior for liquid blocks (water and lava).
 ///
@@ -63,11 +61,11 @@ impl LiquidBlock {
 
     fn should_bubble_column_occupy(state: BlockStateId) -> bool {
         let fluid_state = state.get_fluid_state();
-        fluid_state
-            .fluid_id
-            .has_tag(&FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
-            && fluid_state.is_source()
+        fluid_state.is_source()
             && fluid_state.is_full()
+            && fluid_state
+                .fluid_id
+                .has_tag(FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
     }
 
     fn try_schedule_bubble_block_column(
@@ -77,8 +75,8 @@ impl LiquidBlock {
         state_below: BlockStateId,
     ) {
         let block_below = state_below.get_block();
-        if block_below.has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
-            || block_below.has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
+        if block_below.has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
+            || block_below.has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
         {
             let _ = ticks.schedule_block_tick_default(pos, self.block, 20);
         }
@@ -220,13 +218,11 @@ impl BlockBehavior for LiquidBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
     use steel_registry::{init_vanilla_registry, sound_events, vanilla_fluids};
 
-    use crate::test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk};
-    use steel_utils::ChunkPos;
-
     use super::*;
+    use crate::behavior::init_behaviors;
+    use crate::test_support::{TestLevel, fresh_loaded_test_world};
 
     #[test]
     fn update_shape_schedules_actual_flowing_fluid_variant() {
@@ -329,9 +325,8 @@ mod tests {
     fn pickup_returns_the_fluid_bucket_and_sound_from_sources_only() {
         init_vanilla_registry();
         init_behaviors();
-        let fixture = fresh_test_world("liquid_pickup");
+        let fixture = fresh_loaded_test_world("liquid_pickup");
         let world = &fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let pos = BlockPos::new(1, 64, 1);
         let cases = [
             (

@@ -1,9 +1,10 @@
 //! Native gameplay phases share one server, but verify separate domain behavior.
-use super::*;
 use steel_core::inventory::container::Container;
 use steel_core::world::World;
 use steel_protocol::packets::game::SInteract;
 use steel_registry::data_components::vanilla_components::CUSTOM_DATA;
+
+use super::*;
 
 async fn ball_ready(player: &Arc<Player>) -> Result<(), String> {
     let path = DataPath::parse("creatures:state/throw_after")?;
@@ -137,13 +138,13 @@ pub(super) async fn bootstrap(running: &common::Running) -> Result<(), String> {
     assert_eq!(number(player, "magic:state/mana/current")?, 75.0);
     let actor = Arc::clone(player);
     common::on_tick(server, move || {
-        let before = actor.get_health();
+        let before = actor.living().health();
         assert!(!actor.hurt(
             &actor.get_world(),
             &DamageSource::environment(&vanilla_damage_types::THROWN),
             4.0
         ));
-        assert_eq!(actor.get_health(), before);
+        assert_eq!(actor.living().health(), before);
         Ok(())
     })
     .await?;
@@ -151,20 +152,20 @@ pub(super) async fn bootstrap(running: &common::Running) -> Result<(), String> {
     assert_eq!(number(player, "magic:state/mana/current")?, 45.0);
     let actor = Arc::clone(player);
     common::on_tick(server, move || {
-        let before = actor.get_health();
+        let before = actor.living().health();
         assert!(!actor.hurt(
             &actor.get_world(),
             &DamageSource::environment(&vanilla_damage_types::MOB_ATTACK),
             4.0
         ));
-        assert_eq!(actor.get_health(), before);
+        assert_eq!(actor.living().health(), before);
         assert!(actor.hurt(
             &actor.get_world(),
             &DamageSource::environment(&vanilla_damage_types::FALL),
             3.0
         ));
         assert!(
-            actor.get_health() < before,
+            actor.living().health() < before,
             "melee shield must not guess that all nonprojectile damage is physical"
         );
         Ok(())
@@ -196,7 +197,7 @@ pub(super) async fn capture(running: &common::Running, world: &Arc<World>) -> Re
     spell(server, player, 1).await?;
     common::until(player, "native ice impact", || {
         cow.as_living_entity().is_some_and(|living| {
-            living.get_health() < 10.0 && living.has_mob_effect(vanilla_mob_effects::SLOWNESS)
+            living.health() < 10.0 && living.has_mob_effect(vanilla_mob_effects::SLOWNESS)
         })
     })
     .await?;
@@ -291,7 +292,7 @@ pub(super) async fn attack_spells(
         common::until(player, "damaging spell impact", || {
             target
                 .as_living_entity()
-                .is_some_and(|living| living.get_health() < 10.0)
+                .is_some_and(|living| living.health() < 10.0)
         })
         .await?;
         assert!(number(player, "magic:state/mana/current")? < 100.0);

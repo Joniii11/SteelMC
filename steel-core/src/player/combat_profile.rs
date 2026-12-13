@@ -11,8 +11,8 @@ use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_attributes};
 use steel_utils::Identifier;
 
 use crate::combat::{CLASSIC_ATTACK_SPEED_BONUS, CombatProfile, classic_sword_blocks_attacks};
-use crate::entity::LivingEntity;
 use crate::entity::attribute::{AttributeModifier, AttributeModifierOperation};
+use crate::entity::prelude::*;
 use crate::inventory::container::Container;
 use crate::player::Player;
 
@@ -68,7 +68,7 @@ impl Player {
             let selected = usize::from(inventory.get_selected_slot());
             let mut stack = inventory.get_item(selected).clone();
             if !stack.is_empty()
-                && REGISTRY.items.is_in_tag(stack.item(), &ItemTag::SWORDS)
+                && REGISTRY.items.is_in_tag(stack.item(), ItemTag::SWORDS)
                 && !stack.has(BLOCKS_ATTACKS)
             {
                 stack.set(BLOCKS_ATTACKS, classic_sword_blocks_attacks());
@@ -88,7 +88,8 @@ impl Player {
     }
 
     fn sync_classic_attack_speed_modifier(&self, enable_classic_speed: bool) {
-        let mut attributes = self.attributes().lock();
+        let living = self.living();
+        let mut attributes = living.attributes().lock();
         if enable_classic_speed {
             attributes.remove_modifier(
                 vanilla_attributes::ATTACK_SPEED,
@@ -147,7 +148,7 @@ impl Player {
             let size = inventory.get_container_size();
             for slot in 0..size {
                 let item = inventory.get_item(slot);
-                if item.is_empty() || !REGISTRY.items.is_in_tag(item.item(), &ItemTag::SWORDS) {
+                if item.is_empty() || !REGISTRY.items.is_in_tag(item.item(), ItemTag::SWORDS) {
                     continue;
                 }
                 if enable_sword_blocking {

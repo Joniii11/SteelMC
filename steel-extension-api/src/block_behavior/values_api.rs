@@ -1,23 +1,25 @@
 #[stabby::host_api]
 pub mod api {
+    use stabby::string::String as ApiString;
+    use stabby::{option::Option as StableOption, str::Str};
+
+    #[cfg(feature = "host")]
+    use steel_registry::{REGISTRY, RegistryExt, item_stack::ItemStack as NativeItemStack};
+    #[cfg(feature = "host")]
+    use steel_utils::{BlockStateId, Identifier};
+
     #[cfg(feature = "host")]
     use crate::block_behavior::bridge::Bridge;
     #[cfg(feature = "host")]
     use crate::block_behavior::core_types::BonemealAction as NativeBonemealAction;
     use crate::block_behavior::types::{
-        BlockInteraction, ChestSounds, DamageSourceRef, Entity, Explosion, ExplosionDropConsumer,
-        Vector3,
+        AnalogSignal, BlockInteraction, ChestSounds, DamageSourceRef, Entity, Explosion,
+        ExplosionDropConsumer, Vector3,
     };
     use crate::block_behavior::types::{BonemealAction, Inventory, ItemStack, Player};
     use crate::block_behavior::types::{LevelReader, WorldRef};
     use crate::{ApiResult, BlockState};
     use crate::{BlockPos, World};
-    use stabby::string::String as ApiString;
-    use stabby::{option::Option as StableOption, str::Str};
-    #[cfg(feature = "host")]
-    use steel_registry::{REGISTRY, RegistryExt, item_stack::ItemStack as NativeItemStack};
-    #[cfg(feature = "host")]
-    use steel_utils::{BlockStateId, Identifier};
 
     impl BlockState {
         /// Reads a named state property, including a custom block's facing.
@@ -41,6 +43,20 @@ pub mod api {
         #[must_use]
         pub fn into_level_reader(self) -> LevelReader<'a> {
             LevelReader::from_host(self.into_host())
+        }
+    }
+
+    impl AnalogSignal {
+        /// A resolved comparator signal strength.
+        #[must_use]
+        pub fn from_value(value: i32) -> Self {
+            Self::from_host(Ok(value))
+        }
+        /// The signal strength, or `None` while the read waits on resumable work such as
+        /// loot-table unpacking. Return the pending signal unchanged so the host retries.
+        #[must_use]
+        pub fn value(&self) -> StableOption<i32> {
+            self.host().as_ref().ok().copied().into()
         }
     }
 

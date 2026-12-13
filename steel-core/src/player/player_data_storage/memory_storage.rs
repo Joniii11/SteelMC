@@ -1,7 +1,9 @@
-use rustc_hash::FxHashMap;
 use std::io;
-use steel_utils::locks::SyncMutex;
+
+use rustc_hash::FxHashMap;
 use uuid::Uuid;
+
+use steel_utils::locks::SyncMutex;
 
 use super::GlobalPlayerData;
 use crate::permission::PermissionSubjectIndex;

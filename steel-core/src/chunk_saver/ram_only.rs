@@ -4,12 +4,12 @@ use std::{
 };
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::{ChunkPos, locks::AsyncRwLock};
 use tokio::sync::oneshot;
 
+use super::{ChunkStorage, ChunkStructureInfo, LoadedChunk, PersistentChunk, PreparedChunkSave};
 use crate::world::{World, template::WorldTemplate};
-
-use super::{ChunkStorage, LoadedChunk, PersistentChunk, PreparedChunkSave};
 
 /// In-memory chunk storage.
 ///
@@ -37,6 +37,12 @@ pub struct SimpleRAMChunk {
 }
 
 impl RamOnlyStorage {
+    pub(super) async fn read_structure_info(&self, pos: ChunkPos) -> Option<ChunkStructureInfo> {
+        self.saved_chunks.read().await.get(&pos).and_then(|saved| {
+            ChunkStructureInfo::from_persistent(&saved.prepared.persistent, saved.prepared.status)
+        })
+    }
+
     /// Creates a new RAM-only storage which can be used for minigames, etc.
     ///
     /// This should be used for a RAM storage solution of a map and every world generation should be supported

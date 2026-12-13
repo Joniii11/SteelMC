@@ -3,9 +3,8 @@ const TEST_POLICY: EntityPolicy = EntityPolicy {
     minimum_health: 1.0,
     drop_loot: false,
 };
-use super::*;
-use crate::host::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 use simdnbt::owned::NbtTag;
+
 use steel_core::{
     bootstrap::init_globals,
     chunk_saver::ChunkStorage,
@@ -13,6 +12,9 @@ use steel_core::{
 };
 use steel_registry::{vanilla_blocks, vanilla_entities};
 use steel_utils::{BlockPos, types::UpdateFlags};
+
+use super::*;
+use crate::host::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
 #[test]
 fn stored_release_preserves_native_state_frees_slot_and_enables_chunk_saving() -> Result<(), String>
@@ -52,7 +54,7 @@ fn stored_release_preserves_native_state_frees_slot_and_enables_chunk_saving() -
         released
             .as_living_entity()
             .ok_or("sheep is not living")?
-            .get_health(),
+            .health(),
         3.0
     );
     assert!(player.data().get(&DataPath::parse(path)?).is_none());

@@ -15,9 +15,10 @@ use text_components::TextComponent;
 use thiserror::Error;
 
 use super::{LevelReader as _, World};
+use crate::entity::prelude::*;
 use crate::entity::{
-    Entity as _, RemovalReason, SharedEntity,
-    entities::{BillboardConstraints, Display as _, DisplayView as _, TextDisplayEntity},
+    RemovalReason, SharedEntity,
+    entities::{BillboardConstraints, TextDisplayEntity},
     next_entity_id,
 };
 
@@ -106,15 +107,11 @@ impl HologramRegistry {
         if hologram.has_live_entity() {
             return None;
         }
-        let entity = Arc::new(TextDisplayEntity::new_hologram(
-            next_entity_id(),
-            hologram.position,
-            world,
-        ));
-        entity.with_view(|mut view| {
-            view.set_text(hologram.text.clone());
-            view.set_billboard_constraints(hologram.billboard);
-        });
+        let entity = TextDisplayEntity::new_hologram(next_entity_id(), hologram.position, world);
+        entity.set_text(hologram.text.clone());
+        entity
+            .display()
+            .set_billboard_constraints(hologram.billboard);
         Some(entity)
     }
 
@@ -133,7 +130,7 @@ impl HologramRegistry {
             return Err(entity);
         }
         // The text may have changed while the entity was being registered.
-        entity.with_view(|mut view| view.set_text(hologram.text.clone()));
+        entity.set_text(hologram.text.clone());
         hologram.entity = Some(entity);
         Ok(())
     }
@@ -222,7 +219,7 @@ impl World {
         let hologram = state.holograms.get_mut(&id).ok_or(HologramError::Unknown)?;
         hologram.text = text;
         if let Some(entity) = &hologram.entity {
-            entity.with_view(|mut view| view.set_text(hologram.text.clone()));
+            entity.set_text(hologram.text.clone());
         }
         Ok(())
     }
@@ -305,9 +302,7 @@ mod tests {
     }
 
     fn text_of(entity: &TextDisplayEntity) -> TextComponent {
-        let mut text = None;
-        entity.with_view(|view| text = Some(*view.text()));
-        text.expect("with_view runs its closure")
+        entity.text()
     }
 
     fn hologram_entities(world: &World) -> Vec<SharedEntity> {

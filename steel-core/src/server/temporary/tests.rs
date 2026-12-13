@@ -1,26 +1,28 @@
+use std::slice::from_ref;
+use std::time::{Duration, Instant};
+
+use glam::DVec3;
+use tokio::{
+    runtime::Builder,
+    task::JoinSet,
+    time::{sleep, timeout},
+};
+
+use steel_registry::item_stack::ItemStack;
+use steel_registry::{vanilla_blocks, vanilla_items};
+use steel_utils::types::UpdateFlags;
+
 use super::*;
-use crate::player::Player;
 use crate::server::world_operations::WorldOperationId;
 use crate::{
     bootstrap::init_globals,
     config::ResolvedDomainConfig,
-    entity::{Entity, LivingEntity, SharedEntity},
+    entity::{Entity, prelude::*},
     permission::PermissionSubjectIndex,
     player::{PlayerInput, bot::BotInput},
     server::test_server_with_worlds_and_config,
     test_support::{fresh_test_world, test_runtime_config},
     world::LevelReader,
-};
-use glam::DVec3;
-use std::slice::from_ref;
-use std::time::{Duration, Instant};
-use steel_registry::item_stack::ItemStack;
-use steel_registry::{vanilla_blocks, vanilla_items};
-use steel_utils::types::UpdateFlags;
-use tokio::{
-    runtime::Builder,
-    task::JoinSet,
-    time::{sleep, timeout},
 };
 
 pub(super) async fn finish(
@@ -108,7 +110,6 @@ fn temporary_worlds_run_real_bot_physics_and_retire_without_retaining_worlds() -
             .inventory
             .lock()
             .set_selected_item(ItemStack::new(&vanilla_items::DIAMOND_SHOVEL));
-        let entity: SharedEntity = Arc::<Player>::clone(&player);
         for _ in 0..8 {
             player.control_bot(BotInput {
                 yaw: -90.0,
@@ -118,7 +119,7 @@ fn temporary_worlds_run_real_bot_physics_and_retire_without_retaining_worlds() -
                 ),
                 dig: None,
             })?;
-            player.tick_living_entity(&entity);
+            player.tick();
         }
         assert!(
             player.position().x > 0.8,
@@ -129,7 +130,7 @@ fn temporary_worlds_run_real_bot_physics_and_retire_without_retaining_worlds() -
             dig: Some(dig),
             ..Default::default()
         })?;
-        player.tick_living_entity(&entity);
+        player.tick();
         assert_ne!(
             world.get_block_state(dig),
             vanilla_blocks::SNOW_BLOCK.default_state(),
@@ -150,7 +151,7 @@ fn temporary_worlds_run_real_bot_physics_and_retire_without_retaining_worlds() -
             }
         }
         for _ in 0..16 {
-            player.tick_living_entity(&entity);
+            player.tick();
         }
         assert!(
             player.position().y < 64.0,
@@ -173,7 +174,6 @@ fn temporary_worlds_run_real_bot_physics_and_retire_without_retaining_worlds() -
         while let Some(result) = saves.join_next().await {
             result.map_err(|e| e.to_string())?;
         }
-        drop(entity);
         drop(player);
         drop(world);
         finish(&server, destroy).await?;

@@ -1,5 +1,6 @@
 use std::f64::consts::PI;
 
+use steel_registry::vanilla_entity_data::PlayerEntityData;
 use steel_registry::{vanilla_damage_types, vanilla_entities};
 use steel_utils::types::Difficulty;
 
@@ -123,7 +124,8 @@ fn legacy_regen_disables_fast_regen_and_uses_classic_exhaustion() {
 #[test]
 fn custom_max_no_damage_ticks_controls_invulnerability_window() {
     steel_registry::init_vanilla_registry();
-    let base = LivingEntityBase::new(&vanilla_entities::PLAYER);
+    let mut entity_data = PlayerEntityData::new();
+    let base = LivingEntityBase::new(&vanilla_entities::PLAYER, &mut entity_data);
 
     // First hit sets invulnerable_time = 6 (threshold = 3).
     assert_eq!(

@@ -1,20 +1,13 @@
 //! The native command and runtime boundary. Gameplay continues to use core paths.
-use super::HookRegistration;
-use crate::{
-    ApiResult, BlockPos, BlockState,
-    runtime::{
-        BotInput, CloneSettings, CloneStorage, CloneTarget, GameMode, Operation, OperationState,
-        OperationStatus, PlayerId, PlayerInfo, Position, TemplateState, TemplateStatus,
-        WorldSettings,
-        api::{Command, Commands, Server},
-    },
-};
-use stabby::{str::Str, string::String as ApiString, vec::Vec as ApiVec};
 use std::collections::BTreeSet;
 use std::sync::Arc;
+
+use stabby::{str::Str, string::String as ApiString, vec::Vec as ApiVec};
+use toml::{Value, map::Map};
+
 use steel_core::{
     command::{CommandError, CommandNode, CommandRegistration, CommandRegistry, literal},
-    entity::{Entity, LivingEntity},
+    entity::{Entity, prelude::*},
     extension::ServerTickHandler,
     inventory::container::Container,
     player::{Player, PlayerInput, bot::BotInput as CoreBotInput, connection::NetworkConnection},
@@ -27,7 +20,17 @@ use steel_core::{
 };
 use steel_registry::{REGISTRY, RegistryExt, item_stack::ItemStack};
 use steel_utils::Identifier;
-use toml::{Value, map::Map};
+
+use super::HookRegistration;
+use crate::{
+    ApiResult, BlockPos, BlockState,
+    runtime::{
+        BotInput, CloneSettings, CloneStorage, CloneTarget, GameMode, Operation, OperationState,
+        OperationStatus, PlayerId, PlayerInfo, Position, TemplateState, TemplateStatus,
+        WorldSettings,
+        api::{Command, Commands, Server},
+    },
+};
 
 pub(crate) struct Tick(pub extern "C" fn(Server<'_>, u64));
 impl ServerTickHandler for Tick {
@@ -234,7 +237,7 @@ pub(crate) fn players(server: &CoreServer) -> ApiVec<PlayerInfo> {
                     z: pos.z,
                 },
                 bot: p.is_server_controlled(),
-                health: p.get_health(),
+                health: p.living().health(),
             }
         })
         .collect()

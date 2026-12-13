@@ -1,11 +1,12 @@
 use std::sync::{Arc, LazyLock};
 
-use crate::entity::CustomData;
 use rustc_hash::FxHashMap;
+
 use steel_utils::locks::SyncRwLock;
 use steel_utils::nbt::NbtValueInput as _;
 
 use super::*;
+use crate::entity::CustomData;
 
 /// Process-wide cache of parsed vanilla structure templates.
 ///

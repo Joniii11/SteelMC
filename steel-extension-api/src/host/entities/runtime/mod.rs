@@ -7,24 +7,26 @@ mod ownership;
 mod record;
 mod release;
 
-use crate::entities::EntityPolicy;
-use ownership::StoredEntityBinding;
-use steel_core::entity::Entity;
+use std::{collections::BTreeMap, mem, sync::Arc};
 
 use glam::DVec3;
 use simdnbt::owned::NbtTag;
-use std::{collections::BTreeMap, mem, sync::Arc};
+use uuid::Uuid;
+
+use steel_core::entity::Entity;
 use steel_core::{
     chunk_saver::ChunkStorage,
     entity::custom_data::DataPath,
-    entity::{ENTITIES, LivingEntity, RemovalReason, SharedEntity, attachment::EntityAttachment},
+    entity::{ENTITIES, RemovalReason, SharedEntity, attachment::EntityAttachment, prelude::*},
     player::{Player, attachments::PlayerAttachment},
     world::World,
 };
 use steel_registry::entity_data::EntityPose;
 use steel_utils::BlockPos;
 use steel_utils::{ChunkPos, DowncastType, DowncastTypeKey, Identifier, locks::SyncMutex};
-use uuid::Uuid;
+
+use crate::entities::EntityPolicy;
+use ownership::StoredEntityBinding;
 
 /// Live deployments belonging to the current player incarnation and domain.
 #[derive(Default)]
@@ -150,7 +152,7 @@ impl StoredEntities {
             return Err("this entity has no native load factory".into());
         }
         let living = entity.as_living_entity();
-        let previous_health = living.map(LivingEntity::get_health);
+        let previous_health = living.map(|living| living.health());
         if policy.minimum_health > 0.0 && previous_health.is_some_and(|health| health <= 0.0) {
             return Err("a positive health policy requires a living storage target".into());
         }
@@ -225,10 +227,10 @@ impl StoredEntities {
         )
         .ok_or("stored entity cannot be loaded")?;
         if let Some(living) = entity.as_living_entity()
-            && living.get_health() < policy.minimum_health
+            && living.health() < policy.minimum_health
         {
-            if living.get_health() <= 0.0 {
-                let absorption = living.get_absorption_amount();
+            if living.health() <= 0.0 {
+                let absorption = living.absorption_amount();
                 living.living_base().reset_death_state();
                 living.set_absorption_amount(absorption);
                 if entity.pose() == EntityPose::Dying {
