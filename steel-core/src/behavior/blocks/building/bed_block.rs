@@ -1,16 +1,7 @@
 use std::sync::Arc;
 
-use crate::behavior::BlockLootContext;
-use crate::{
-    behavior::{
-        BlockBehavior, BlockHitResult, BlockPlaceContext, BlockStateBehaviorExt as _,
-        InteractionResult, InventoryAccess, PlacementSource,
-    },
-    entity::{Entity, ai::path::PathComputationType, damage::DamageSource, dismount_helper},
-    player::Player,
-    world::{ExplosionInteraction, ExplosionOptions, LevelReader, ScheduledTickAccess, World},
-};
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::properties::{BedPart, BoolProperty, EnumProperty};
 use steel_registry::blocks::{
@@ -21,6 +12,17 @@ use steel_registry::{
 };
 use steel_utils::{
     BlockPos, BlockStateId, Direction, axis::Axis, translations, types::UpdateFlags,
+};
+
+use crate::behavior::BlockLootContext;
+use crate::{
+    behavior::{
+        BlockBehavior, BlockHitResult, BlockPlaceContext, BlockStateBehaviorExt as _,
+        InteractionResult, InventoryAccess, PlacementSource,
+    },
+    entity::{Entity, ai::path::PathComputationType, damage::DamageSource, dismount_helper},
+    player::Player,
+    world::{ExplosionInteraction, ExplosionOptions, LevelReader, ScheduledTickAccess, World},
 };
 
 const BED_PART: &EnumProperty<BedPart> = &BlockStateProperties::BED_PART;

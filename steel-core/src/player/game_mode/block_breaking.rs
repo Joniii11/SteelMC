@@ -22,9 +22,11 @@ use steel_utils::{
     types::{GameType, InteractionHand, UpdateFlags},
 };
 
+use super::adventure_mode;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockLootContext};
 use crate::block_entity::BlockEntity;
-use crate::entity::{Entity, LivingEntity};
+use crate::entity::prelude::*;
+use crate::entity::{ActiveMobEffect, Entity};
 use crate::extension::events::BlockBreakEvent;
 use crate::fluid::fluid_state_to_block;
 use crate::player::Player;
@@ -493,7 +495,9 @@ impl BlockBreakingManager {
                 };
 
                 if let Some(item) = broke {
-                    player.on_equipped_item_broken(item, EquipmentSlot::MainHand);
+                    player
+                        .living()
+                        .on_equipped_item_broken(item, EquipmentSlot::MainHand);
                     log::debug!("Tool broke while mining block at {pos:?}");
                 }
             }
@@ -730,6 +734,7 @@ fn drop_block_loot(
     block_entity: Option<&dyn BlockEntity>,
 ) {
     let luck = player
+        .living()
         .attributes()
         .lock()
         .get_value(vanilla_attributes::LUCK)

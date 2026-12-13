@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use crate::entity::Entity;
 use crate::extension::events::BlockPlaceEvent;
+use crate::entity::prelude::*;
 use crate::fluid::{FluidStateExt as _, get_fluid_state};
 use crate::world::game_event::GameEventContext;
 use crate::{

@@ -2,6 +2,7 @@ use std::sync::{Arc, LazyLock};
 
 use crate::entity::CustomData;
 use rustc_hash::FxHashMap;
+
 use steel_utils::locks::SyncRwLock;
 use steel_utils::nbt::NbtValueInput as _;
 

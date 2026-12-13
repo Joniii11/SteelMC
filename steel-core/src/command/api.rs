@@ -4,6 +4,8 @@ use std::{error::Error, fmt, sync::Arc};
 use steel_utils::locks::SyncMutex;
 
 use glam::DVec3;
+use text_components::TextComponent;
+
 use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
 };

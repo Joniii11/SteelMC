@@ -5,10 +5,11 @@ use steel_protocol::packets::game::{CGameEvent, GameEventType};
 use steel_registry::{vanilla_custom_stats, vanilla_entities};
 use steel_utils::ChunkPos;
 
+use crate::entity::prelude::*;
 use crate::{
     entity::{
-        AddEntityError, Entity, EntityOwnership, LivingEntity, NullEntityCallback,
-        PlayerEntityCallback, RemovalReason, SharedEntity,
+        AddEntityError, Entity, EntityOwnership, NullEntityCallback, PlayerEntityCallback,
+        RemovalReason, SharedEntity,
     },
     player::connection::NetworkConnection,
     player::player_data::PersistentPlayerData,
@@ -137,8 +138,8 @@ impl World {
         // Combat entries hold strong references to the entities involved; release
         // them before this player leaves the world so disconnecting players
         // cannot keep each other alive.
-        player.clear_combat_history();
-        self.remove_entity_from_tracker(entity_id);
+        player.living().clear_combat_history();
+        self.remove_entity_from_tracker(player);
 
         self.entity_manager()
             .remove_live_entity(entity_id, RemovalReason::ChangedWorld);
@@ -222,7 +223,7 @@ impl World {
         let Some(player) = self.take_player_for_removal(&player) else {
             // End credits and failed target admission deliberately have no live
             // world membership but still need one authoritative disconnect save.
-            player.clear_combat_history();
+            player.living().clear_combat_history();
             let domain = self.domain().to_owned();
             let player_data = recalled.and_then(|()| PersistentPlayerData::from_player(&player));
             player.attachments.discard();
@@ -230,7 +231,7 @@ impl World {
             return (player, domain, player_data);
         };
         let domain = self.domain().to_owned();
-        if player.is_sleeping() {
+        if player.living().is_sleeping() {
             player.stop_sleep_in_bed(true, false);
         }
         let player_data = recalled.and_then(|()| PersistentPlayerData::from_player(&player));
@@ -255,7 +256,6 @@ impl World {
         let Some(player) = self.take_player_for_removal(player) else {
             return;
         };
-        player.award_custom_stat(&vanilla_custom_stats::LEAVE_GAME);
         self.unride_player_for_removal(&player, false);
         self.unregister_player_entity(&player);
         self.entity_tracker().on_player_leave(&player);
@@ -276,7 +276,7 @@ impl World {
         if !self.contains_player(player) {
             return false;
         }
-        if player.is_sleeping() {
+        if player.living().is_sleeping() {
             player.stop_sleep_in_bed(true, false);
         }
 

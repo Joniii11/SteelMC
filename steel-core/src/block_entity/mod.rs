@@ -33,13 +33,6 @@ mod registry;
 mod storage;
 mod storage_inventory;
 
-use simdnbt::FromNbtTag;
-use simdnbt::borrow::{
-    BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
-    read_compound as read_borrowed_compound,
-};
-use simdnbt::owned::NbtCompound;
-use smallvec::SmallVec;
 use std::{
     io::Cursor,
     ptr,
@@ -48,6 +41,14 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+
+use simdnbt::FromNbtTag;
+use simdnbt::borrow::{
+    BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
+    read_compound as read_borrowed_compound,
+};
+use simdnbt::owned::NbtCompound;
+use smallvec::SmallVec;
 
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{
@@ -58,6 +59,14 @@ use steel_utils::{
     locks::{SyncMutex, SyncRwLock},
 };
 
+use crate::block_entity::entities::Spawner;
+use crate::entity::ContainerUser;
+use crate::inventory::container::DEFAULT_DISTANCE_BUFFER;
+use crate::inventory::lock::ContainerRef;
+use crate::nameable::Nameable;
+use crate::player::Player;
+use crate::world::World;
+use crate::world::game_event::SharedGameEventListener;
 pub use components::ImplicitComponentGetter;
 pub use randomizable_container::RandomizableContainer;
 pub use registry::{BLOCK_ENTITIES, BlockEntityFactory, BlockEntityRegistry, init_block_entities};
@@ -66,16 +75,6 @@ pub(crate) use storage::{
     DetachedBlockEntity, LifecycleDispatchers,
 };
 pub use storage_inventory::{StorageBlockEntity, StorageDisplay};
-
-use crate::block_entity::entities::Spawner;
-use crate::entity::ContainerUser;
-use crate::inventory::container::DEFAULT_DISTANCE_BUFFER;
-use crate::inventory::lock::ContainerRef;
-use crate::nameable::Nameable;
-use crate::player::Player;
-
-use crate::world::World;
-use crate::world::game_event::SharedGameEventListener;
 
 /// Erased block-state-selected ticker for one concrete block-entity type.
 ///

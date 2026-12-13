@@ -1,3 +1,6 @@
+use steel_protocol::packets::game::ChatTypeBound;
+use steel_registry::{RegistryEntry, vanilla_chat_types};
+
 use super::{
     Arc, CEntityEvent, CSystemChat, CTickingState, CTickingStep, Color, CommandSender,
     CommandSource, DisplayResolutor, Entity, Modifier, Player, Server, SprintReport,
@@ -5,9 +8,8 @@ use super::{
     translations,
 };
 use crate::extension::events::{PlayerJoinEvent, PlayerQuitEvent};
+use crate::entity::EntityMethods;
 use crate::player::chat::OutgoingChatMessage;
-use steel_protocol::packets::game::ChatTypeBound;
-use steel_registry::{RegistryEntry, vanilla_chat_types};
 
 impl Server {
     /// Logs and broadcasts a system chat message to online players.

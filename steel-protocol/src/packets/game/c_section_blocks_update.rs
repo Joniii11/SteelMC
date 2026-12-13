@@ -47,6 +47,7 @@ impl WriteTo for CSectionBlocksUpdate {
 mod tests {
     use std::io::Cursor;
 
+    use steel_utils::serial::WriteTo;
     use steel_utils::{
         BlockStateId, PackedSectionBlockPos, SectionPos,
         codec::{VarInt, VarLong},
@@ -54,7 +55,6 @@ mod tests {
     };
 
     use super::{BlockChange, CSectionBlocksUpdate};
-    use steel_utils::serial::WriteTo;
 
     #[test]
     fn writes_changes_with_section_relative_positions() {

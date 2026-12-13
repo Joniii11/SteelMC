@@ -4,15 +4,16 @@
 //! tick. The three-phase design (prepare → encode → commit) minimizes lock hold
 //! time on the per-player `ChunkSender` mutex so that game-tick operations like
 //! `mark_chunk_pending_to_send` and `drop_chunk` are never blocked for long.
-use rayon::{ThreadPool, prelude::*};
-use rustc_hash::{FxHashMap, FxHashSet};
-use smallvec::SmallVec;
 use std::{
     mem,
     sync::{Arc, Weak},
 };
 
 use super::client_blocks::{BlockVisual, ClientBlockDisplays};
+use rayon::{ThreadPool, prelude::*};
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
+
 use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket};
 use steel_protocol::packets::game::{
     CChunkBatchFinished, CChunkBatchStart, CForgetLevelChunk, CLevelChunkWithLight,
@@ -26,8 +27,9 @@ use crate::{
         chunk_holder::{ChunkHolder, TickingReadinessSnapshot},
         status::ChunkStatus,
     },
-    player::PlayerConnection,
+    entity::EntityMethods,
     player::connection::NetworkConnection,
+    player::{Player, PlayerConnection},
     world::World,
 };
 
@@ -195,12 +197,14 @@ impl ChunkSender {
     }
 
     /// Drops a chunk from the client's view.
-    pub fn drop_chunk(&mut self, connection: &PlayerConnection, pos: ChunkPos) {
-        self.client_blocks.remove_chunk(connection, pos);
+    ///
+    /// A forget packet is only sent for a chunk already delivered to a living player.
+    pub fn drop_chunk(&mut self, player: &Player, pos: ChunkPos) {
+        self.client_blocks.remove_chunk(&player.connection, pos);
         self.pending_chunks.remove(&pos);
-        if self.sent_chunks.remove(&pos) && !connection.closed() {
+        if self.sent_chunks.remove(&pos) && !player.connection.closed() && player.is_alive() {
             Self::send_packet(
-                connection,
+                &player.connection,
                 CForgetLevelChunk {
                     pos: PackedChunkPos::from(pos),
                 },
@@ -498,7 +502,9 @@ pub mod benchmark_support {
     use std::sync::{Arc, Weak};
 
     use rustc_hash::FxHashSet;
+
     use steel_utils::ChunkPos;
+    use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
     use super::{ChunkSender, EncodedChunk, PreparedChunk};
     use crate::chunk::{
@@ -511,7 +517,6 @@ pub mod benchmark_support {
         status::ChunkStatus,
     };
     use crate::world::tick_scheduler::{BlockTickList, FluidTickList};
-    use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
     /// Builds a block-ticking prepared chunk backed by a real empty full chunk.
     ///
     /// The holder is the same shape the prepare phase produces, so an encoded

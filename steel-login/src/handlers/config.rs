@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_core::entity::next_entity_id;
 use steel_core::player::PlayerConnection;
 use steel_core::player::connection::JavaConnection;
@@ -16,7 +18,6 @@ use steel_protocol::packets::config::SSelectKnownPacks;
 use steel_protocol::packets::shared_implementation::KnownPack;
 use steel_protocol::utils::ConnectionProtocol;
 use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
 
 use crate::tcp_client::{ConnectionAction, ConnectionUpdate, JavaTcpClient};
 
@@ -153,6 +154,7 @@ impl JavaTcpClient {
         let session = Arc::new(PlayerSession::new(
             self.server.config.chat_spam_threshold_seconds,
             self.server.config.command_spam_threshold_seconds,
+            client_info,
         ));
         let java_connection = JavaConnection::new(
             self.outgoing_queue.clone(),
@@ -165,7 +167,7 @@ impl JavaTcpClient {
         .with_resource_pack(resource_pack_loaded)
         .with_pending_keep_alive(self.config_keep_alive.take());
         let connection = Arc::new(PlayerConnection::Java(java_connection));
-        let player = Arc::new(Player::new(
+        let player = Player::new(
             gameprofile,
             connection,
             Arc::clone(&session),
@@ -173,8 +175,7 @@ impl JavaTcpClient {
             Arc::downgrade(&self.server),
             Arc::clone(&self.server.config),
             entity_id,
-            client_info,
-        ));
+        );
         assert!(
             session.bind_initial_player(&player),
             "new client session was already bound to a player"

@@ -8,19 +8,25 @@ use rand::Rng;
 use simdnbt::borrow::{
     BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
 };
+use uuid::Uuid;
+
 use steel_registry::RegistryExt;
+use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{REGISTRY, RegistryEntry};
 use steel_utils::BlockPos;
-use uuid::Uuid;
 
 use super::entities::mobs::extension::{ExtensionMob, init_mob_hooks};
-use super::generated_entities::{register_entity_factories, register_spawn_rules};
+use super::generated_entities::{
+    register_entity_factories, register_spawn_rules, register_worldgen_creature_spawns,
+};
 use super::{
     EntityBaseLoad, EntityBaseSaveData, EntityFireFreezeState, EntityIdBlock, EntitySpawnReason,
     SharedEntity, reserve_entity_ids,
 };
+use crate::entity::prelude::*;
 use crate::world::{LevelReader, World};
+use crate::worldgen::spawn::WorldgenCreatureSpawn;
 
 /// Factory function type for creating entities.
 ///
@@ -101,6 +107,7 @@ struct EntityEntry {
 /// This is used when loading entities from disk or when entities are spawned.
 pub struct EntityRegistry {
     entries: Vec<EntityEntry>,
+    worldgen_creature_spawns: Vec<&'static [WorldgenCreatureSpawn]>,
 }
 
 impl EntityRegistry {
@@ -114,11 +121,9 @@ impl EntityRegistry {
 
     fn finish_registered_load_view(entity: &SharedEntity, nbt: &BorrowedNbtCompoundView<'_, '_>) {
         let yaw = entity.rotation().0;
-        if let Some(living) = entity.as_living_entity() {
-            living.set_y_head_rot(yaw);
-            living.set_y_body_rot(yaw);
-            living.load_persistent_living_data(*nbt);
-        }
+        entity.set_y_head_rot(yaw);
+        entity.set_y_body_rot(yaw);
+
         entity.load_additional(*nbt);
         entity.set_old_position_to_current();
         entity.base().set_old_rotation_to_current();
@@ -138,7 +143,10 @@ impl EntityRegistry {
             })
             .collect();
 
-        Self { entries }
+        Self {
+            entries,
+            worldgen_creature_spawns: vec![&[]; REGISTRY.biomes.len()],
+        }
     }
 
     /// Declares how many sub-entities `entity_type` owns, such as the length of
@@ -209,6 +217,21 @@ impl EntityRegistry {
         self.entries.get(entity_type.id())?.spawn_rule
     }
 
+    pub(crate) fn register_worldgen_creature_spawns(
+        &mut self,
+        biome: BiomeRef,
+        spawns: &'static [WorldgenCreatureSpawn],
+    ) {
+        self.worldgen_creature_spawns[biome.id()] = spawns;
+    }
+
+    pub(crate) fn worldgen_creature_spawns(
+        &self,
+        biome: BiomeRef,
+    ) -> &'static [WorldgenCreatureSpawn] {
+        self.worldgen_creature_spawns[biome.id()]
+    }
+
     /// Creates a new entity instance, reserving its ID block (see [`Self::reserve_id`]).
     ///
     /// Returns `None` if no factory is registered for the given type.
@@ -220,12 +243,8 @@ impl EntityRegistry {
         world: Weak<World>,
     ) -> Option<SharedEntity> {
         let factory = self.entries.get(entity_type.id())?.factory?;
-        Some(factory(
-            entity_type,
-            self.reserve_id(entity_type).first(),
-            pos,
-            world,
-        ))
+        let id = self.reserve_id(entity_type).first();
+        Some(factory(entity_type, id, pos, world))
     }
 
     /// Creates an entity from persisted data.
@@ -285,7 +304,7 @@ impl EntityRegistry {
     }
 
     /// Get all entity types with a registered factory.
-    #[cfg(feature = "test-framework")]
+    #[cfg(any(test, feature = "test-framework"))]
     pub fn get_implemented(&self) -> impl Iterator<Item = EntityTypeRef> + '_ {
         REGISTRY
             .entity_types
@@ -334,7 +353,7 @@ impl EntityRegistryLock {
 /// Access via deref: `ENTITIES.create(type, pos, world)`
 pub static ENTITIES: EntityRegistryLock = EntityRegistryLock(OnceLock::new());
 
-/// Initializes the global entity registry, once the main registry is frozen.
+/// Initializes the global entity registry after the main registry freezes.
 pub fn init_entities() {
     ENTITIES.get_or_init(|| {
         let mut registry = EntityRegistry::new();
@@ -349,6 +368,7 @@ pub fn init_entities() {
             });
         }
         init_mob_hooks();
+        register_worldgen_creature_spawns(&mut registry);
         registry
     });
 }
@@ -356,16 +376,15 @@ pub fn init_entities() {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
-    use std::sync::Arc;
 
     use simdnbt::borrow::read_compound as read_borrowed_compound;
     use simdnbt::owned::NbtCompound;
+
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_entities;
 
-    use crate::entity::entities::PigEntity;
-
     use super::*;
+    use crate::entity::entities::ChickenEntity;
     use crate::test_support::TestEntity;
 
     #[test]
@@ -380,7 +399,7 @@ mod tests {
 
         let Some(entity) = registry.create_and_load(
             EntityLoadRequest {
-                entity_type: &vanilla_entities::PIG,
+                entity_type: &vanilla_entities::CHICKEN,
                 position: DVec3::ZERO,
                 uuid: Uuid::from_u128(1),
                 velocity: DVec3::ZERO,
@@ -462,7 +481,7 @@ mod tests {
         init_vanilla_registry();
         let mut registry = EntityRegistry::new();
         registry.register_load(&vanilla_entities::PIG, |entity_type, load| {
-            let entity: SharedEntity = Arc::new(PigEntity::from_saved(entity_type, load));
+            let entity: SharedEntity = ChickenEntity::from_saved(entity_type, load);
             entity
         });
         assert!(!registry.has_factory(&vanilla_entities::PIG));

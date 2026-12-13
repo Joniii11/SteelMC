@@ -11,6 +11,7 @@ use super::{
     NetworkConnection, PLAYER_INFO_INIT_ACTIONS, PendingWorldChangeToken, PersistentPlayerData,
     Player, PlayerInfoEntry, ResetReason, SegQueue, Server, SyncMutex, Uuid, mpsc,
 };
+use crate::entity::prelude::*;
 
 pub(super) struct PendingPlayerJoin {
     pub(super) player: Arc<Player>,
@@ -266,6 +267,12 @@ impl Server {
             }
         };
 
+        if !player.session.is_current_player(&player) {
+            self.release_player_admission(uuid, PlayerAdmissionState::Joining);
+            return;
+        }
+        player.set_world(Arc::clone(&state.world));
+
         if let Err(error) = self.admit_reserved_player(Arc::clone(&player)) {
             let reason = match error {
                 PlayerJoinError::DuplicateLogin => {
@@ -283,7 +290,7 @@ impl Server {
         Self::apply_domain_player_state(&player, &state);
         self.send_login_packet(&player, &state.world);
 
-        player.reset(Arc::clone(&state.world), ResetReason::InitialJoin);
+        player.reset_for_initial_join();
         Self::apply_domain_player_state(&player, &state);
         let residence_token = player.domain_residence_token();
         let restores = self.prepare_domain_restores(&player, &state, true);
@@ -478,6 +485,21 @@ impl Server {
         removed
     }
 
+    pub(crate) fn owns_player_for_world_change(
+        &self,
+        player: &Arc<Player>,
+        relocating: bool,
+    ) -> bool {
+        player.session.is_current_player(player)
+            && self.owns_online_player(player)
+            && self
+                .player_admissions
+                .lock()
+                .get(&player.gameprofile.id())
+                .copied()
+                == relocating.then_some(PlayerAdmissionState::Relocating)
+    }
+
     /// Replaces the exact online player incarnation without changing UUID availability.
     ///
     /// Respawn cannot take ownership while a join, relocation, or disconnect transition
@@ -612,12 +634,12 @@ impl Server {
         &self,
         player: Arc<Player>,
     ) -> Option<PendingPlayerDisconnect> {
+        let world = player.get_world();
         let uuid = player.gameprofile.id();
         if !self.reserve_player_disconnect(&player) {
             return None;
         }
 
-        let world = player.get_world();
         let (player, domain, player_data) = world.detach_player_for_disconnect(player);
 
         // Vanilla broadcasts before removing the player from its global player list.
