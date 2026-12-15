@@ -168,6 +168,7 @@ pub fn bootstrap(mut hook: RegistrationHook<'_>) -> RegistrationStatus {
         crate::block_behavior::living_api::api::register_exports,
         crate::fluid_behavior::api::register_exports,
         crate::entity_behavior::api::register_exports,
+        crate::loot::api::register_exports,
         entity_api::api::register_exports,
         entity_factory::api::register_exports,
         runtime_api::register_exports,
