@@ -15,6 +15,7 @@ pub(crate) mod hud;
 pub(crate) mod inventory_snapshot;
 pub(crate) mod items;
 mod lifecycle;
+pub(crate) mod loot;
 pub(crate) mod menus;
 mod package;
 pub(crate) mod players;
@@ -25,6 +26,21 @@ pub(crate) mod storage;
 pub(crate) mod terrain;
 pub(crate) mod world_effects;
 pub(crate) mod worlds;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use libloading::Library;
+use stabby::{
+    host::{RegistrationHook, RegistrationStatus},
+    string::String as ApiString,
+    vec::Vec as ApiVec,
+};
+
+use steel_utils::locks::SyncMutex;
+
 use crate::content::api as content_api;
 use crate::data::api as data_api;
 use crate::entities::api as entities_api;
@@ -33,24 +49,11 @@ use crate::projectiles::api as projectiles_api;
 use crate::runtime::api as runtime_api;
 use crate::terrain::api as terrain_api;
 use crate::world_effects::api as world_effects_api;
+use crate::{ExtensionDescriptor, bindings::api};
 use lifecycle::{DependencyInfo, resolve, split_dependencies};
 pub(crate) use lifecycle::{ExtensionContextData, ExtensionState};
 pub use lifecycle::{InitializedExtensions, LoadedExtension, initialize_all};
 pub use package::discover_archives;
-
-use crate::{ExtensionDescriptor, bindings::api};
-use libloading::Library;
-use stabby::{
-    host::{RegistrationHook, RegistrationStatus},
-    string::String as ApiString,
-    vec::Vec as ApiVec,
-};
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
-use steel_utils::locks::SyncMutex;
 
 /// Descriptor names loaded in this process. Native libraries keep their static state for the
 /// process lifetime, so a name can never be loaded twice, even across loader calls.
@@ -78,7 +81,6 @@ use crate::block_behavior::{
     capability_api, original, values_api,
 };
 use crate::{BlockPos, BlockState, Hooks, Registry, World, WorldTickCallback};
-
 pub(crate) use generator::{random_at, register_generator, write_terrain};
 
 pub(crate) struct Registration<'a> {

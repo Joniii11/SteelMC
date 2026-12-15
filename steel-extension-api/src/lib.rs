@@ -21,6 +21,7 @@ pub mod hud;
 pub mod inventory_snapshot;
 pub mod items;
 pub mod log;
+pub mod loot;
 pub mod menus;
 pub mod players;
 pub mod projectiles;
@@ -40,12 +41,13 @@ pub use runtime::{
 #[cfg(feature = "host")]
 pub mod host;
 
-pub use bindings::api::*;
-pub use entry::{ExtensionDescriptor, ExtensionInit, ExtensionPreInit, IntoApiResult};
 pub use stabby;
 #[cfg(not(feature = "host"))]
 use stabby::host::{self as host_abi, BindError, Bootstrap};
 use stabby::{result::Result as StableResult, string::String as StableString};
+
+pub use bindings::api::*;
+pub use entry::{ExtensionDescriptor, ExtensionInit, ExtensionPreInit, IntoApiResult};
 
 /// Version of this API crate, recorded in every extension descriptor.
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -101,6 +103,7 @@ pub fn bind(bootstrap: Bootstrap) -> Result<(), BindError> {
         .chain(fluid_behavior::api::imports())
         .chain(entity_behavior::api::imports())
         .chain(content::api::imports())
+        .chain(loot::api::imports())
         .copied()
         .collect();
     host_abi::bind(bootstrap, &imports)
