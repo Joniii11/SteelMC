@@ -105,7 +105,7 @@ pub(crate) fn launch(
         .get_by_uuid(&uuid::Uuid::from_bytes(id.bytes))
         .filter(|p| p.id() == id.entity_id && !p.is_removed())
         .ok_or("shooter is not in this world")?;
-    let item = super::items::to_stack(item)?;
+    let item = super::items::to_stack(&steel_registry::REGISTRY, item)?;
     if item.is_empty() {
         return Err("projectile rendering needs a nonempty item".into());
     }

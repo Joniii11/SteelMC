@@ -12,7 +12,7 @@ use steel_protocol::packets::{
     common::CCustomPayload,
     game::{CAddEntity, SoundSource},
 };
-use steel_registry::{RegistryEntry, sound_events, vanilla_entities};
+use steel_registry::{REGISTRY, RegistryEntry, sound_events, vanilla_entities};
 use steel_utils::Identifier;
 
 /// Vanilla `LightningBolt` thunder is heard from 10 000 blocks; the impact from nearby.
@@ -106,7 +106,7 @@ pub(crate) fn drop_item(
     position: Position,
     item: &ItemSpec,
 ) -> Result<i32, String> {
-    let stack = to_stack(item)?;
+    let stack = to_stack(&REGISTRY, item)?;
     if stack.is_empty() {
         return Err("cannot drop an empty stack".into());
     }

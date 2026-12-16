@@ -17,7 +17,7 @@ use steel_core::loot::spec::{
 use steel_core::loot::{LOOT_TABLES, NameTarget as CoreNameTarget};
 use steel_core::world::World as SteelWorld;
 use steel_registry::{
-    REGISTRY, RegistryExt, TaggedRegistryExt,
+    Registry, RegistryExt, TaggedRegistryExt,
     data_components::vanilla_components::SeededContainerLoot, enchantment::Enchantment,
 };
 use steel_utils::Identifier;
@@ -60,6 +60,7 @@ pub(crate) fn register_table(
 ) -> Result<(), String> {
     let key = parse_key(spec.key.as_str())?;
     let path = format!("loot table {key}");
+    let registry = &*registration.registry;
     let batch = &mut registration.loot.0;
     if key.namespace != batch.namespace {
         return Err(format!(
@@ -77,8 +78,8 @@ pub(crate) fn register_table(
             .map(|sequence: ApiString| parse_key(sequence.as_str()))
             .transpose()
             .map_err(|error| format!("{path}.random_sequence: {error}"))?,
-        pools: pools(&spec.pools, &path)?,
-        modifiers: modifiers(&spec.modifiers, &format!("{path}.modifiers"))?,
+        pools: pools(registry, &spec.pools, &path)?,
+        modifiers: modifiers(registry, &spec.modifiers, &format!("{path}.modifiers"))?,
         key,
     };
     batch.tables.push(table);
@@ -91,7 +92,11 @@ pub(crate) fn add_pools(
     specs: ApiVec<LootPoolSpec>,
 ) -> Result<(), String> {
     let key = parse_key(table)?;
-    let pools = pools(&specs, &format!("pools added to {key}"))?;
+    let pools = pools(
+        registration.registry,
+        &specs,
+        &format!("pools added to {key}"),
+    )?;
     registration.loot.0.appended.push((key, pools));
     Ok(())
 }
@@ -152,7 +157,7 @@ fn key_set<T: 'static>(
     }
 }
 
-fn pools(specs: &[LootPoolSpec], path: &str) -> Result<Vec<CorePool>, String> {
+fn pools(registry: &Registry, specs: &[LootPoolSpec], path: &str) -> Result<Vec<CorePool>, String> {
     specs
         .iter()
         .enumerate()
@@ -165,19 +170,21 @@ fn pools(specs: &[LootPoolSpec], path: &str) -> Result<Vec<CorePool>, String> {
                     .entries
                     .iter()
                     .enumerate()
-                    .map(|(index, entry)| self::entry(entry, &format!("{path}.entries[{index}]")))
+                    .map(|(index, entry)| {
+                        self::entry(registry, entry, &format!("{path}.entries[{index}]"))
+                    })
                     .collect::<Result<_, String>>()?,
-                conditions: conditions(&pool.conditions, &format!("{path}.conditions"))?,
-                modifiers: modifiers(&pool.modifiers, &format!("{path}.modifiers"))?,
+                conditions: conditions(registry, &pool.conditions, &format!("{path}.conditions"))?,
+                modifiers: modifiers(registry, &pool.modifiers, &format!("{path}.modifiers"))?,
             })
         })
         .collect()
 }
 
-fn entry(entry: &LootEntrySpec, path: &str) -> Result<CoreEntry, String> {
+fn entry(registry: &Registry, entry: &LootEntrySpec, path: &str) -> Result<CoreEntry, String> {
     let kind = match &entry.kind {
         LootEntryKind::Item(item) => {
-            let mut stack = to_stack(item).map_err(|error| format!("{path}: {error}"))?;
+            let mut stack = to_stack(registry, item).map_err(|error| format!("{path}: {error}"))?;
             if stack.is_empty() {
                 return Err(format!("{path}: item entries need a non-empty item"));
             }
@@ -191,25 +198,35 @@ fn entry(entry: &LootEntrySpec, path: &str) -> Result<CoreEntry, String> {
         kind,
         weight: entry.weight,
         quality: entry.quality,
-        conditions: conditions(&entry.conditions, &format!("{path}.conditions"))?,
-        modifiers: modifiers(&entry.modifiers, &format!("{path}.modifiers"))?,
+        conditions: conditions(registry, &entry.conditions, &format!("{path}.conditions"))?,
+        modifiers: modifiers(registry, &entry.modifiers, &format!("{path}.modifiers"))?,
     })
 }
 
-fn conditions(specs: &[LootConditionSpec], path: &str) -> Result<Vec<Condition>, String> {
+fn conditions(
+    registry: &Registry,
+    specs: &[LootConditionSpec],
+    path: &str,
+) -> Result<Vec<Condition>, String> {
     specs
         .iter()
         .enumerate()
-        .map(|(index, condition)| self::condition(condition, &format!("{path}[{index}]")))
+        .map(|(index, condition)| self::condition(registry, condition, &format!("{path}[{index}]")))
         .collect()
 }
 
-fn condition(spec: &LootConditionSpec, path: &str) -> Result<Condition, String> {
+fn condition(
+    registry: &Registry,
+    spec: &LootConditionSpec,
+    path: &str,
+) -> Result<Condition, String> {
     Ok(match spec {
         LootConditionSpec::RandomChance { chance } => Condition::RandomChance(float(*chance)),
-        LootConditionSpec::Inverted(term) => {
-            Condition::Inverted(Box::new(condition(term, &format!("{path}.term"))?))
-        }
+        LootConditionSpec::Inverted(term) => Condition::Inverted(Box::new(condition(
+            registry,
+            term,
+            &format!("{path}.term"),
+        )?)),
         LootConditionSpec::LocationCheck {
             biomes,
             offset_x,
@@ -219,8 +236,8 @@ fn condition(spec: &LootConditionSpec, path: &str) -> Result<Condition, String> 
             biomes: Some(key_set(
                 biomes,
                 "biome",
-                |tag| REGISTRY.biomes.get_tag(tag).is_some(),
-                |key| REGISTRY.biomes.by_key(key),
+                |tag| registry.biomes.get_tag(tag).is_some(),
+                |key| registry.biomes.by_key(key),
                 path,
             )?),
             offset: [*offset_x, *offset_y, *offset_z],
@@ -228,41 +245,50 @@ fn condition(spec: &LootConditionSpec, path: &str) -> Result<Condition, String> 
     })
 }
 
-fn modifiers(specs: &[LootModifierSpec], path: &str) -> Result<Vec<CoreModifier>, String> {
+fn modifiers(
+    registry: &Registry,
+    specs: &[LootModifierSpec],
+    path: &str,
+) -> Result<Vec<CoreModifier>, String> {
     specs
         .iter()
         .enumerate()
         .map(|(index, modifier)| {
             Ok(CoreModifier {
-                function: function(modifier, &format!("{path}[{index}]"))?,
+                function: function(registry, modifier, &format!("{path}[{index}]"))?,
                 conditions: Vec::new(),
             })
         })
         .collect()
 }
 
-fn enchantments(set: &KeySet, path: &str) -> Result<RegistrySet<Enchantment>, String> {
+fn enchantments(
+    registry: &Registry,
+    set: &KeySet,
+    path: &str,
+) -> Result<RegistrySet<Enchantment>, String> {
     key_set(
         set,
         "enchantment",
-        |tag| REGISTRY.enchantments.get_tag(tag).is_some(),
-        |key| REGISTRY.enchantments.by_key(key),
+        |tag| registry.enchantments.get_tag(tag).is_some(),
+        |key| registry.enchantments.by_key(key),
         path,
     )
 }
 
 fn optional_modifier(
+    registry: &Registry,
     modifier: &ApiOption<ApiBox<LootModifierSpec>>,
     path: &str,
 ) -> Result<Vec<CoreModifier>, String> {
     match modifier.as_ref() {
-        Some(modifier) => modifiers(slice::from_ref(&**modifier), path),
+        Some(modifier) => modifiers(registry, slice::from_ref(&**modifier), path),
         None => Ok(Vec::new()),
     }
 }
 
 #[expect(clippy::too_many_lines, reason = "one arm per modifier kind")]
-fn function(spec: &LootModifierSpec, path: &str) -> Result<Function, String> {
+fn function(registry: &Registry, spec: &LootModifierSpec, path: &str) -> Result<Function, String> {
     Ok(match spec {
         LootModifierSpec::SetCount { count, add } => Function::SetCount {
             count: int(*count, path)?,
@@ -279,7 +305,7 @@ fn function(spec: &LootModifierSpec, path: &str) -> Result<Function, String> {
         } => Function::EnchantRandomly {
             options: options
                 .as_ref()
-                .map(|options| enchantments(options, path))
+                .map(|options| enchantments(registry, options, path))
                 .transpose()?,
             only_compatible: *only_compatible,
             include_additional_cost_component: *include_additional_cost_component,
@@ -292,7 +318,7 @@ fn function(spec: &LootModifierSpec, path: &str) -> Result<Function, String> {
             levels: int(*levels, path)?,
             options: options
                 .as_ref()
-                .map(|options| enchantments(options, path))
+                .map(|options| enchantments(registry, options, path))
                 .transpose()?,
             include_additional_cost_component: *include_additional_cost_component,
         },
@@ -301,7 +327,7 @@ fn function(spec: &LootModifierSpec, path: &str) -> Result<Function, String> {
                 .iter()
                 .map(|amount| {
                     let key = parse_key(amount.enchantment.as_str())?;
-                    let enchantment = REGISTRY
+                    let enchantment = registry
                         .enchantments
                         .by_key(&key)
                         .ok_or_else(|| format!("{path}: unknown enchantment {key}"))?;
@@ -313,7 +339,7 @@ fn function(spec: &LootModifierSpec, path: &str) -> Result<Function, String> {
         LootModifierSpec::SetPotion { potion } => {
             let key = parse_key(potion.as_str())?;
             Function::SetPotion(
-                REGISTRY
+                registry
                     .potions
                     .by_key(&key)
                     .ok_or_else(|| format!("{path}: unknown potion {key}"))?,
@@ -322,7 +348,7 @@ fn function(spec: &LootModifierSpec, path: &str) -> Result<Function, String> {
         LootModifierSpec::SetStewEffect { effects } => {
             for effect in &**effects {
                 let key = parse_key(effect.effect.as_str())?;
-                if REGISTRY.mob_effects.by_key(&key).is_none() {
+                if registry.mob_effects.by_key(&key).is_none() {
                     return Err(format!("{path}: unknown mob effect {key}"));
                 }
                 int(effect.duration, path)?;
@@ -332,8 +358,8 @@ fn function(spec: &LootModifierSpec, path: &str) -> Result<Function, String> {
         LootModifierSpec::SetInstrument { options } => Function::SetInstrument(key_set(
             options,
             "instrument",
-            |tag| REGISTRY.instruments.get_tag(tag).is_some(),
-            |key| REGISTRY.instruments.by_key(key),
+            |tag| registry.instruments.get_tag(tag).is_some(),
+            |key| registry.instruments.by_key(key),
             path,
         )?),
         LootModifierSpec::SetName { name, target } => Function::SetName {
@@ -354,13 +380,13 @@ fn function(spec: &LootModifierSpec, path: &str) -> Result<Function, String> {
             skip_existing_chunks,
         } => {
             let destination = parse_key(destination.as_str())?;
-            if REGISTRY.structures.get_tag(&destination).is_none() {
+            if registry.structures.get_tag(&destination).is_none() {
                 return Err(format!("{path}: unknown structure tag {destination}"));
             }
             let decoration = parse_key(decoration.as_str())?;
             Function::ExplorationMap {
                 destination: RegistrySet::Tag(destination),
-                decoration: REGISTRY
+                decoration: registry
                     .map_decoration_types
                     .by_key(&decoration)
                     .ok_or_else(|| format!("{path}: unknown map decoration {decoration}"))?,
@@ -378,8 +404,8 @@ fn function(spec: &LootModifierSpec, path: &str) -> Result<Function, String> {
             item_filter: match item_filter {
                 ItemFilter::HasMapId => CoreItemFilter::HasMapId,
             },
-            on_pass: optional_modifier(on_pass, &format!("{path}.on_pass"))?,
-            on_fail: optional_modifier(on_fail, &format!("{path}.on_fail"))?,
+            on_pass: optional_modifier(registry, on_pass, &format!("{path}.on_pass"))?,
+            on_fail: optional_modifier(registry, on_fail, &format!("{path}.on_fail"))?,
         },
         LootModifierSpec::Discard => Function::Discard,
     })
