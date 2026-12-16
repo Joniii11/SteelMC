@@ -338,6 +338,7 @@ fn read_config(data_root: &Path, name: &str) -> Result<String, String> {
 fn pre_initialize(
     opened: &mut OpenedExtension<'_>,
     config: &str,
+    data_root: &Path,
     hooks: &mut ExtensionHooks,
 ) -> Result<LoadedExtension, String> {
     let descriptor = opened.descriptor;
@@ -347,10 +348,13 @@ fn pre_initialize(
     if !EXTENSION_NAMES.lock().insert(name) {
         return Err(format!("extension {name} was loaded more than once"));
     }
+    let directory = data_root.join(name);
+    let directory = std::path::absolute(&directory).unwrap_or(directory);
     let state = Arc::new(ExtensionState::new(
         name,
         descriptor.version.as_str(),
         config,
+        directory.to_string_lossy().into_owned(),
     ));
     if !opened.assets.is_empty() {
         let assets = std::mem::take(&mut opened.assets);
@@ -445,7 +449,7 @@ pub unsafe fn load_all(
             Some(config) => config.clone(),
             None => read_config(data_root, extension.descriptor.name.as_str())?,
         };
-        extensions.push(pre_initialize(extension, &config, hooks)?);
+        extensions.push(pre_initialize(extension, &config, data_root, hooks)?);
     }
     Ok(LoadReport {
         extensions,

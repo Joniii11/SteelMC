@@ -49,6 +49,13 @@ pub mod api {
             self.host().extension.config.as_str().into()
         }
 
+        /// Absolute path of the extension's private data directory, the one init receives.
+        /// It may not exist yet; the host creates it before init.
+        #[must_use]
+        pub fn data_directory(&self) -> ApiString {
+            self.host().extension.data_directory.as_str().into()
+        }
+
         /// Reserves a local menu ID and returns its extension-owned asset prefix.
         /// Call before registering the menu's generated assets.
         pub fn claim_menu_assets(&mut self, id: Str<'_>) -> ApiResult<ApiString> {
