@@ -8,6 +8,7 @@ use stabby::{
 };
 
 use steel_core::block_entity::{BlockEntity, RandomizableContainer};
+use steel_core::inventory::lock::ContainerLockGuard;
 use steel_core::loot::spec::{
     FloatProvider, IntProvider, ItemFilter as CoreItemFilter, LootConditionSpec as Condition,
     LootEntryKind as CoreEntryKind, LootEntrySpec as CoreEntry, LootFunctionSpec as Function,
@@ -458,10 +459,30 @@ pub(crate) fn set_container_loot(
     })
 }
 
+/// Drops the pending loot first, so locking the inventory does not unpack it, then empties it.
+pub(crate) fn clear_container(world: &Arc<SteelWorld>, pos: BlockPos) -> Result<(), String> {
+    with_container(world, pos, |block_entity, container| {
+        let inventory = block_entity
+            .container_ref()
+            .ok_or("block entity has no inventory")?;
+        container.set_loot_table(None);
+        block_entity.set_changed();
+        let id = inventory.container_id();
+        let mut guard =
+            ContainerLockGuard::lock_all(&[&inventory]).map_err(|error| error.to_string())?;
+        if let Some(items) = guard.get_mut(id)
+            && items.clear_content() > 0
+        {
+            guard.set_changed(id);
+        }
+        Ok(())
+    })?
+}
+
 #[cfg(test)]
 mod tests {
     use steel_core::bootstrap::init_globals;
-    use steel_registry::vanilla_blocks;
+    use steel_registry::{item_stack::ItemStack, vanilla_blocks, vanilla_items};
     use steel_utils::ChunkPos;
 
     use super::*;
@@ -513,6 +534,43 @@ mod tests {
 
         set_container_loot(world, POS, None)?;
         assert_eq!(container_loot(world, POS)?, None);
+        Ok(())
+    }
+
+    /// A full chest with pending loot ends empty without the loot being generated.
+    #[test]
+    fn clear_container_empties_items_and_drops_pending_loot() -> Result<(), String> {
+        init_globals();
+        let fixture = fresh_test_world("clear_container");
+        let world = &fixture.world;
+        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+        let chest = BlockState {
+            id: vanilla_blocks::CHEST.default_state().0,
+        };
+        set_block(world, POS, chest)?;
+        let inventory = world
+            .get_block_entity(position(POS))
+            .and_then(|block_entity| block_entity.container_ref())
+            .ok_or("chest has no inventory")?;
+        let id = inventory.container_id();
+        let count_items = || -> Result<i32, String> {
+            let guard =
+                ContainerLockGuard::lock_all(&[&inventory]).map_err(|error| error.to_string())?;
+            let items = guard.get(id).ok_or("inventory not locked")?;
+            Ok((0..items.get_container_size())
+                .map(|slot| items.get_item(slot).count())
+                .sum())
+        };
+        {
+            let mut guard =
+                ContainerLockGuard::lock_all(&[&inventory]).map_err(|error| error.to_string())?;
+            guard.set_item(id, 0, ItemStack::new(&vanilla_items::ARROW));
+        }
+        set_container_loot(world, POS, Some(loot("minecraft:chests/simple_dungeon", 7)))?;
+
+        clear_container(world, POS)?;
+        assert_eq!(container_loot(world, POS)?, None);
+        assert_eq!(count_items()?, 0, "pending loot was not unpacked");
         Ok(())
     }
 }

@@ -8,7 +8,10 @@ use steel_utils::{BlockPos, WorldAabb};
 
 use crate::level_data::WorldBorderData;
 
-pub(crate) const MAX_SIZE: f64 = 5.999_997E7_f32 as f64;
+/// Smallest size vanilla's `/worldborder set` accepts, in blocks.
+pub const MIN_SIZE: f64 = 1.0;
+/// Largest world border size, in blocks.
+pub const MAX_SIZE: f64 = 5.999_997E7_f32 as f64;
 pub(crate) const MAX_CENTER_COORDINATE: f64 = 2.999_998_4E7;
 const DEFAULT_ABSOLUTE_MAX_SIZE: i32 = 29_999_984;
 
@@ -520,6 +523,12 @@ impl World {
             new_center_z: snapshot.center_z,
         });
         Ok(())
+    }
+
+    /// Current border size (side length in blocks), mid-lerp included.
+    #[must_use]
+    pub fn world_border_size(&self) -> f64 {
+        self.world_border_snapshot().old_size
     }
 
     /// Sets a static world border size and broadcasts the vanilla size update packet.

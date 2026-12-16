@@ -96,6 +96,20 @@ pub mod api {
                 .into()
         }
 
+        /// Current world border size (side length in blocks), mid-move included.
+        #[must_use]
+        pub fn world_border_size(&self) -> f64 {
+            self.host().world_border_size()
+        }
+
+        /// Moves the world border from its current size to `size` over `ticks` (0: at once),
+        /// like `/worldborder set <size> <seconds>`.
+        pub fn set_world_border_size(&self, size: f64, ticks: i64) -> ApiResult<()> {
+            host::set_world_border_size(self.host(), size, ticks)
+                .map_err(ApiString::from)
+                .into()
+        }
+
         /// Spawns an item entity; returns its entity id.
         pub fn drop_item(&self, position: Position, item: ItemSpec) -> ApiResult<i32> {
             host::drop_item(self.host(), position, &item)

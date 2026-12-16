@@ -490,5 +490,13 @@ pub mod api {
                 .map_err(ApiString::from)
                 .into()
         }
+
+        /// Empties the randomizable container at a loaded position and drops its
+        /// pending loot without generating it.
+        pub fn clear_container(&self, pos: BlockPos) -> ApiResult<()> {
+            host::clear_container(self.host(), pos)
+                .map_err(ApiString::from)
+                .into()
+        }
     }
 }
