@@ -217,15 +217,14 @@ impl ItemSpec {
 #[stabby::host_api]
 /// Inventory bindings on `Server`.
 pub mod api {
-    use super::{ExchangeOutcome, ExchangeSlot, ItemSpec};
-    use crate::{ApiResult, PlayerId, Server};
     use stabby::str::Str;
     #[cfg(feature = "host")]
     use stabby::string::String as ApiString;
 
+    use super::{ExchangeOutcome, ExchangeSlot, ItemSpec};
     #[cfg(feature = "host")]
     use crate::host::items as host;
-
+    use crate::{ApiResult, PlayerId, Server};
     use crate::{block_behavior::types::ItemStack, effects::Effect};
 
     impl ItemStack {

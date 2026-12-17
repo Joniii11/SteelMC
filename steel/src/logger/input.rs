@@ -1,14 +1,3 @@
-use crate::SERVER;
-use crate::logger::history::History;
-use crate::logger::search::ReverseSearch;
-use crate::logger::{CommandLogger, LogState, Move, terminal_width};
-use crossterm::{
-    clipboard::CopyToClipboard,
-    cursor::SetCursorStyle::{BlinkingBar, BlinkingBlock, DefaultUserShape},
-    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll, read},
-    execute,
-    terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode},
-};
 use std::time::Duration;
 use std::{
     fmt::Write as _,
@@ -17,10 +6,24 @@ use std::{
     sync::Arc,
     thread,
 };
-use steel_core::command::sender::CommandSender;
+
+use crossterm::{
+    clipboard::CopyToClipboard,
+    cursor::SetCursorStyle::{BlinkingBar, BlinkingBlock, DefaultUserShape},
+    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll, read},
+    execute,
+    terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode},
+};
 use tokio::sync::RwLockWriteGuard;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::task::spawn_blocking;
+
+use steel_core::command::sender::CommandSender;
+
+use crate::SERVER;
+use crate::logger::history::History;
+use crate::logger::search::ReverseSearch;
+use crate::logger::{CommandLogger, LogState, Move, terminal_width};
 
 enum ExtendedKey {
     Generic(KeyEvent),

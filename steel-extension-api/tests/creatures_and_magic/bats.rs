@@ -1,13 +1,14 @@
 //! Actual ball impacts capture a flying bat and deploy it for a nonlethal aerial battle.
-use super::*;
 use steel_core::{
-    entity::{SharedEntity, entities::BatEntity},
+    entity::{SharedEntity, entities::BatEntity, prelude::*},
     inventory::container::Container,
     world::World,
 };
 use steel_protocol::packets::game::SInteract;
 use steel_registry::data_components::vanilla_components::CUSTOM_DATA;
 use steel_utils::Downcast as _;
+
+use super::*;
 
 const PATH: &str = "creatures:state/party/0";
 
@@ -131,14 +132,14 @@ pub(super) async fn capture_and_battle(
     assert_eq!(instances(player)[0].1.uuid(), bat.uuid());
     common::until(player, "bat battle damage", || {
         wild.as_living_entity()
-            .is_some_and(|living| living.get_health() < living.get_max_health())
+            .is_some_and(|living| living.health() < living.max_health())
     })
     .await?;
     common::until(player, "bat battle recall", || instances(player).is_empty()).await?;
     assert!(
         wild.as_living_entity()
             .ok_or("opponent is not living")?
-            .get_health()
+            .health()
             >= 1.0
     );
     assert!(number(player, &format!("{PATH}/health/current"))? >= 1.0);

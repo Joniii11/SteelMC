@@ -1,26 +1,27 @@
 //! Native projectile adapters; extension libraries remain pinned for the server lifetime.
 
-mod entity;
-use entity::{ExtensionProjectile, ImpactHandler};
+use std::sync::{Arc, Weak};
+
+use steel_core::server::Server as CoreServer;
+use steel_core::{
+    entity::{
+        Entity, EntityAnchor, ProjectileHit, SharedEntity,
+        entities::{ExtensionProjectile, ImpactHandler},
+        next_entity_id,
+        prelude::*,
+    },
+    world::World as CoreWorld,
+};
 
 use crate::{
     PlayerId, Position, Server,
     items::ItemSpec,
     projectiles::{Impact, ProjectileSpec},
 };
-use std::sync::{Arc, Weak};
-use steel_core::server::Server as CoreServer;
-use steel_core::{
-    entity::{
-        Entity, EntityAnchor, Projectile, ProjectileHit, SharedEntity, ThrowableItemProjectile,
-        next_entity_id,
-    },
-    world::World as CoreWorld,
-};
 
 pub(crate) struct ImpactAccess<'a> {
     pub world: &'a Arc<CoreWorld>,
-    pub projectile: &'a Arc<ExtensionProjectile>,
+    pub projectile: &'a ExtensionProjectile,
     pub hit: &'a ProjectileHit,
 }
 
@@ -32,7 +33,7 @@ pub(crate) fn thrown_position(
     use steel_utils::Downcast as _;
     let entity = world.get_entity_by_id(id)?;
     let projectile = entity.as_ref().downcast_ref::<ExtensionProjectile>()?;
-    let owner = projectile.get_owner()?;
+    let owner = projectile.projectile().owner()?;
     if projectile.is_removed() || owner.uuid().as_bytes() != &player.bytes {
         return None;
     }
@@ -67,7 +68,13 @@ pub(crate) fn explode(access: &ImpactAccess<'_>, radius: f32, fire: bool) -> Res
     }
     let mut options =
         ExplosionOptions::new(access.hit.location(), radius, ExplosionInteraction::Mob);
-    options.source = Some(Arc::clone(access.projectile) as SharedEntity);
+    options.source = Some(
+        access
+            .projectile
+            .base()
+            .shared()
+            .ok_or("projectile is no longer alive")?,
+    );
     options.fire = fire && access.world.get_game_rule(&MOB_GRIEFING);
     access.world.explode(options);
     Ok(())
@@ -91,9 +98,13 @@ pub(crate) fn hurt_target(
     let ProjectileHit::Entity(hit) = access.hit else {
         return Ok(false);
     };
-    let direct: SharedEntity = Arc::clone(access.projectile) as SharedEntity;
+    let direct = access
+        .projectile
+        .base()
+        .shared()
+        .ok_or("projectile is no longer alive")?;
     let mut source = DamageSource::environment(kind).with_direct_entity(direct);
-    if let Some(owner) = access.projectile.get_owner() {
+    if let Some(owner) = access.projectile.projectile().owner() {
         source = source.with_causing_entity(owner);
     }
     Ok(hit.entity.hurt(access.world, &source, amount))
@@ -107,7 +118,7 @@ struct Handler {
 impl ImpactHandler for Handler {
     fn on_hit(
         &self,
-        projectile: &Arc<ExtensionProjectile>,
+        projectile: &ExtensionProjectile,
         world: &Arc<CoreWorld>,
         hit: &ProjectileHit,
     ) {
@@ -149,13 +160,13 @@ pub(crate) fn launch(
         .get_by_uuid(&uuid::Uuid::from_bytes(id.bytes))
         .filter(|p| p.id() == id.entity_id && !p.is_removed())
         .ok_or("shooter is not in this world")?;
-    let item = super::items::to_stack(item)?;
+    let item = super::items::to_stack(&steel_registry::REGISTRY, item)?;
     if item.is_empty() {
         return Err("projectile rendering needs a nonempty item".into());
     }
     let pos = player.position();
     // Same spawn offset as the native throwable-item launcher.
-    let position = glam::DVec3::new(pos.x, player.get_eye_y() - 0.1, pos.z);
+    let position = glam::DVec3::new(pos.x, player.eye_y() - 0.1, pos.z);
     let target = target.map(|point| glam::DVec3::new(point.x, point.y, point.z));
     if target.is_some_and(|point| !(point - position).is_finite() || point == position) {
         return Err(
@@ -175,15 +186,15 @@ pub(crate) fn launch(
         }),
     )?;
     let owner: SharedEntity = player;
-    projectile.set_owner_entity(Some(&owner));
-    projectile.set_item_clamped(item);
+    projectile.projectile().set_owner(Some(&owner));
+    projectile.throwable_item().set_item(&item);
     let (yaw, pitch) = if let Some(target) = target {
         projectile.look_at(EntityAnchor::Feet, target);
         projectile.rotation()
     } else {
         owner.rotation()
     };
-    projectile.shoot_from_rotation(
+    projectile.projectile().shoot_from_rotation(
         owner.as_ref(),
         pitch,
         yaw,
@@ -193,7 +204,11 @@ pub(crate) fn launch(
     );
     let id = projectile.id();
     world
-        .try_add_entity(Arc::new(projectile))
+        .try_add_entity(projectile)
         .map_err(|e| e.to_string())?;
     Ok(id)
 }
+
+#[cfg(test)]
+#[path = "projectiles/tests.rs"]
+mod tests;

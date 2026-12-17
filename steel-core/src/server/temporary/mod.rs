@@ -19,7 +19,7 @@ mod removal;
 mod request;
 pub use clone::CloneOverrides;
 use preparation::PreparedWorld;
-pub use request::{DomainTarget, RuntimeWorldRequest, WorldSource};
+pub use request::{DomainTarget, RuntimeStorage, RuntimeWorldRequest, WorldSource};
 use std::sync::{Arc, Weak, mpsc};
 use steel_utils::{
     BlockPos, Identifier,

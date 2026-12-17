@@ -1,12 +1,14 @@
-use super::super::{
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use crate::loot_tables::{
     Compiler, TokenStream, ident, identifier,
     model::{
         CompileModifier, Condition, ContextFloatProvider, ContextIntProvider, Holder, HolderSet,
     },
     quote,
 };
-use serde::Deserialize;
-use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,12 +42,7 @@ impl CompileModifier for SetInstrument {
                 quote! { vec![#(#instruments),*] }
             }
         };
-        quote! { let options = #options;
-            if !options.is_empty() { let index = ctx.rng.next_i32_bounded(options.len() as i32) as usize;
-                item.set(steel_registry::data_components::vanilla_components::INSTRUMENT,
-                    steel_registry::data_components::InstrumentComponent::new(steel_registry::RegistryHolder::reference(options[index])));
-            }
-        }
+        quote! { let options = #options; crate::loot::modifiers::set_instrument(ctx.rng, item, &options); }
     }
 }
 
@@ -76,14 +73,10 @@ impl CompileModifier for SetDamage {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream {
         let Self { damage, add, .. } = self;
         let damage = compiler.float_provider(damage);
-        // Vanilla only evaluates the provider for damageable items, so others
-        // must not consume loot RNG.
         quote! {
-            if item.is_damageable_item() {
+            if crate::loot::modifiers::can_set_damage(item) {
                 let damage = #damage;
                 crate::loot::modifiers::set_damage(item, damage, #add);
-            } else {
-                log::warn!("Couldn't set damage of loot item {} {}", item.count(), item.item().key);
             }
         }
     }
@@ -110,8 +103,7 @@ impl CompileModifier for SetEnchantments {
                     quote! { let level = #level; crate::loot::modifiers::set_enchantment(item, #key, level, #add); }
                 }).collect::<Vec<_>>();
         quote! {
-            if item.is(&vanilla_items::BOOK) { item.set_item(&vanilla_items::ENCHANTED_BOOK.key); }
-            if item.get_enchantments_for_crafting().is_some() { #(#enchantments)* }
+            if crate::loot::modifiers::prepare_set_enchantments(item) { #(#enchantments)* }
         }
     }
 }

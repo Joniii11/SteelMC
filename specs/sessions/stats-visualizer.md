@@ -25,4 +25,4 @@ check, then commit on your own branch. You are a top-level session: workers cann
 - Report to the user when a milestone lands (what a dependent stream can now use).
 
 ## This stream
-Crate `stats-visualizer/`, no api crate. Links only `game-orchestrator-api` (`depends: ["game-orchestrator"]`): `game_types()` through the service, `MatchResult` through `add_action` in `pre_init`. Can do now: stats storage, the result handler, `/statsboard` parsing and storage (tasks T001-T005). Blocked: placing and updating boards needs host 006 holograms. `Draw` handling is a proposal: ask the user before relying on it.
+Crate `../../extensions/stats-visualizer`, no api crate. Links only `game-orchestrator-api` (`depends: ["game-orchestrator"]`): `game_types()` through the service, `MatchResult` through `add_action` in `pre_init`. Can do now: stats storage, the result handler, `/statsboard` parsing and storage (tasks T001-T005). Blocked: placing and updating boards needs host 006 holograms. `Draw` handling is a proposal: ask the user before relying on it.

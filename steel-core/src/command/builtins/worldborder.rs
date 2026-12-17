@@ -1,9 +1,10 @@
 //! World border command.
 
-use steel_utils::{Identifier, translations};
 use text_components::{TextComponent, translation::Translation};
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -11,9 +12,9 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use crate::world::{MAX_CENTER_COORDINATE, MAX_SIZE, WorldBorderError};
-
-const MIN_SIZE: f64 = 1.0;
+use crate::world::{
+    MAX_CENTER_COORDINATE, MAX_SIZE, MIN_WORLD_BORDER_SIZE as MIN_SIZE, WorldBorderError,
+};
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("worldborder"), |_| command())

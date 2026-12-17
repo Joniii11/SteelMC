@@ -15,6 +15,7 @@ pub(crate) mod hud;
 pub(crate) mod inventory_snapshot;
 pub(crate) mod items;
 mod lifecycle;
+pub(crate) mod loot;
 pub(crate) mod menus;
 mod package;
 pub(crate) mod players;
@@ -25,6 +26,21 @@ pub(crate) mod storage;
 pub(crate) mod terrain;
 pub(crate) mod world_effects;
 pub(crate) mod worlds;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use libloading::Library;
+use stabby::{
+    host::{RegistrationHook, RegistrationStatus},
+    string::String as ApiString,
+    vec::Vec as ApiVec,
+};
+
+use steel_utils::locks::SyncMutex;
+
 use crate::content::api as content_api;
 use crate::data::api as data_api;
 use crate::entities::api as entities_api;
@@ -33,24 +49,11 @@ use crate::projectiles::api as projectiles_api;
 use crate::runtime::api as runtime_api;
 use crate::terrain::api as terrain_api;
 use crate::world_effects::api as world_effects_api;
+use crate::{ExtensionDescriptor, bindings::api};
 use lifecycle::{DependencyInfo, resolve, split_dependencies};
 pub(crate) use lifecycle::{ExtensionContextData, ExtensionState};
 pub use lifecycle::{InitializedExtensions, LoadedExtension, initialize_all};
 pub use package::discover_archives;
-
-use crate::{ExtensionDescriptor, bindings::api};
-use libloading::Library;
-use stabby::{
-    host::{RegistrationHook, RegistrationStatus},
-    string::String as ApiString,
-    vec::Vec as ApiVec,
-};
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
-use steel_utils::locks::SyncMutex;
 
 /// Descriptor names loaded in this process. Native libraries keep their static state for the
 /// process lifetime, so a name can never be loaded twice, even across loader calls.
@@ -78,7 +81,6 @@ use crate::block_behavior::{
     capability_api, original, values_api,
 };
 use crate::{BlockPos, BlockState, Hooks, Registry, World, WorldTickCallback};
-
 pub(crate) use generator::{random_at, register_generator, write_terrain};
 
 pub(crate) struct Registration<'a> {
@@ -166,6 +168,7 @@ pub fn bootstrap(mut hook: RegistrationHook<'_>) -> RegistrationStatus {
         crate::block_behavior::living_api::api::register_exports,
         crate::fluid_behavior::api::register_exports,
         crate::entity_behavior::api::register_exports,
+        crate::loot::api::register_exports,
         entity_api::api::register_exports,
         entity_factory::api::register_exports,
         runtime_api::register_exports,
@@ -335,6 +338,7 @@ fn read_config(data_root: &Path, name: &str) -> Result<String, String> {
 fn pre_initialize(
     opened: &mut OpenedExtension<'_>,
     config: &str,
+    data_root: &Path,
     hooks: &mut ExtensionHooks,
 ) -> Result<LoadedExtension, String> {
     let descriptor = opened.descriptor;
@@ -344,10 +348,13 @@ fn pre_initialize(
     if !EXTENSION_NAMES.lock().insert(name) {
         return Err(format!("extension {name} was loaded more than once"));
     }
+    let directory = data_root.join(name);
+    let directory = std::path::absolute(&directory).unwrap_or(directory);
     let state = Arc::new(ExtensionState::new(
         name,
         descriptor.version.as_str(),
         config,
+        directory.to_string_lossy().into_owned(),
     ));
     if !opened.assets.is_empty() {
         let assets = std::mem::take(&mut opened.assets);
@@ -442,7 +449,7 @@ pub unsafe fn load_all(
             Some(config) => config.clone(),
             None => read_config(data_root, extension.descriptor.name.as_str())?,
         };
-        extensions.push(pre_initialize(extension, &config, hooks)?);
+        extensions.push(pre_initialize(extension, &config, data_root, hooks)?);
     }
     Ok(LoadReport {
         extensions,

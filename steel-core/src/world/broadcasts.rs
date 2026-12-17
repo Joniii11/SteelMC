@@ -1,13 +1,16 @@
+use std::{cell::OnceCell, collections::BTreeSet};
+
+use uuid::Uuid;
+
+use steel_protocol::packets::game::{CSetEquipment, ChatTypeBound, EquipmentSlotItem};
+use steel_registry::{equipment::EquipmentSlot, item_stack::ItemStack};
+
 use super::{
     CPlayerChat, CSystemChat, ChunkPos, ClientPacket, ConnectionProtocol, EncodedPacket, Entity,
     EntityMovementSyncPacket, NetworkConnection, Player, PlayerChunkView, World,
 };
 use crate::inventory::equipment::EntityEquipment;
 use crate::player::chat::OutgoingChatMessage;
-use std::{cell::OnceCell, collections::BTreeSet};
-use steel_protocol::packets::game::{CSetEquipment, ChatTypeBound, EquipmentSlotItem};
-use steel_registry::{equipment::EquipmentSlot, item_stack::ItemStack};
-use uuid::Uuid;
 
 impl World {
     /// Restricts a tracked player's humanoid armor to the listed viewers. Clearing

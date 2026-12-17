@@ -61,8 +61,9 @@ mod tests {
     use steel_core::{
         bootstrap::init_globals,
         config::{ResolvedDomainConfig, RuntimeConfig},
-        entity::entities::{
-            BillboardConstraints, Display as _, DisplayView as _, TextDisplayEntity,
+        entity::{
+            entities::{BillboardConstraints, TextDisplayEntity},
+            prelude::*,
         },
         permission::PermissionSubjectIndex,
         server::{Server, test_server_with_worlds_and_config},
@@ -102,11 +103,8 @@ mod tests {
             .iter()
             .filter_map(|entity| {
                 entity.downcast_ref::<TextDisplayEntity>().map(|display| {
-                    let mut seen = None;
-                    display.with_view(|view| {
-                        seen = Some((view.text_ref().clone(), view.billboard_constraints()));
-                    });
-                    let (text, billboard) = seen.expect("with_view runs its closure");
+                    let text = display.text();
+                    let billboard = display.display().billboard_constraints();
                     (format!("{text:?}"), billboard)
                 })
             })

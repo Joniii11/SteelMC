@@ -1,5 +1,5 @@
 //! Cloning a loaded template into a runtime world.
-use super::{DomainTarget, RuntimeWorldRequest, WorldSource};
+use super::{DomainTarget, RuntimeStorage, RuntimeWorldRequest, WorldSource};
 use crate::server::{Server, templates::TemplateEntry, world_operations::WorldOperationId};
 use std::sync::Arc;
 use steel_utils::{
@@ -22,8 +22,8 @@ pub struct CloneOverrides {
 }
 
 impl Server {
-    /// Starts a clone of the loaded template `template` named `key`. The clone owns its clock,
-    /// starts at game time 0 and has no entities.
+    /// Starts a clone of the loaded template `template` named `key`, kept in `storage`. The clone
+    /// owns its clock, starts at game time 0 and has no entities.
     ///
     /// # Errors
     /// Fails immediately, without an operation, when the template is not `Ready`, `target` would
@@ -35,6 +35,7 @@ impl Server {
         key: Identifier,
         target: DomainTarget,
         overrides: CloneOverrides,
+        storage: RuntimeStorage,
     ) -> Result<WorldOperationId, String> {
         if target == DomainTarget::TemporarySibling {
             return Err("a clone owns its clock and cannot derive one".into());
@@ -80,6 +81,7 @@ impl Server {
             difficulty: overrides.difficulty.unwrap_or(template.difficulty),
             source: WorldSource::Template(template),
             target,
+            storage,
         })
     }
 }

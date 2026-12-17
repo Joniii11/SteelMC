@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use steel_protocol::packets::game::ClickType;
 use text_components::TextComponent;
+
+use steel_protocol::packets::game::ClickType;
 
 use super::Event;
 use crate::player::Player;

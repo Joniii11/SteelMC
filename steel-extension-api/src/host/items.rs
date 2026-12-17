@@ -1,12 +1,7 @@
 //! Conversion between [`ItemSpec`] and host item stacks, and inventory slot access.
-use super::{events::parse_text, players::find};
-use crate::{
-    PlayerId,
-    effects::Effect,
-    items::{DataEntry, EnchantmentLevel, ExchangeOutcome, ExchangeSlot, Glint, ItemSpec},
-};
 use simdnbt::owned::{NbtCompound, NbtTag};
 use stabby::{string::String as ApiString, vec::Vec as ApiVec};
+
 use steel_core::{
     inventory::container::Container,
     player::{
@@ -15,28 +10,31 @@ use steel_core::{
     },
     server::Server as CoreServer,
 };
-use steel_registry::{
-    REGISTRY, RegistryExt,
-    data_components::{
-        components::{CustomData, ItemEnchantments, ItemLore},
-        vanilla_components::{
-            CUSTOM_DATA, CUSTOM_NAME, ENCHANTMENT_GLINT_OVERRIDE, ENCHANTMENTS, LORE, UNBREAKABLE,
-        },
-    },
-    item_stack::ItemStack,
+use steel_registry::data_components::components::{CustomData, ItemEnchantments, ItemLore};
+use steel_registry::data_components::vanilla_components::{
+    CUSTOM_DATA, CUSTOM_NAME, ENCHANTMENT_GLINT_OVERRIDE, ENCHANTMENTS, LORE, UNBREAKABLE,
 };
+use steel_registry::item_stack::ItemStack;
+use steel_registry::{REGISTRY, Registry, RegistryExt};
 use steel_utils::Identifier;
+
+use super::{events::parse_text, players::find};
+use crate::{
+    PlayerId,
+    effects::Effect,
+    items::{DataEntry, EnchantmentLevel, ExchangeOutcome, ExchangeSlot, Glint, ItemSpec},
+};
 
 /// Compound inside `minecraft:custom_data` holding every extension's entries.
 const EXTENSION_DATA: &str = "steel_extensions";
 
 /// Builds a host stack from a spec.
-pub(crate) fn to_stack(spec: &ItemSpec) -> Result<ItemStack, String> {
+pub(crate) fn to_stack(registry: &Registry, spec: &ItemSpec) -> Result<ItemStack, String> {
     if spec.is_empty() {
         return Ok(ItemStack::empty());
     }
     let key: Identifier = spec.item.as_str().parse().map_err(str::to_owned)?;
-    let item = REGISTRY
+    let item = registry
         .items
         .by_key(&key)
         .ok_or_else(|| format!("unknown item {key}"))?;
@@ -67,7 +65,7 @@ pub(crate) fn to_stack(spec: &ItemSpec) -> Result<ItemStack, String> {
         let mut enchantments = ItemEnchantments::empty();
         for entry in &spec.enchantments {
             let key: Identifier = entry.key.as_str().parse().map_err(str::to_owned)?;
-            if REGISTRY.enchantments.by_key(&key).is_none() {
+            if registry.enchantments.by_key(&key).is_none() {
                 return Err(format!("unknown enchantment {key}"));
             }
             enchantments.levels.insert(key, entry.level.max(1));
@@ -195,7 +193,7 @@ pub(crate) fn set_slot(
     item: &ItemSpec,
 ) -> Result<(), String> {
     let index = slot_index(slot)?;
-    let stack = to_stack(item)?;
+    let stack = to_stack(&REGISTRY, item)?;
     let player = find(server, id)?;
     player.inventory.lock().set_item(index, stack);
     changed(&player);
@@ -222,7 +220,7 @@ pub(crate) fn set_held_slot(server: &CoreServer, id: PlayerId, slot: i32) -> Res
 }
 
 pub(crate) fn give(server: &CoreServer, id: PlayerId, item: &ItemSpec) -> Result<i32, String> {
-    let mut stack = to_stack(item)?;
+    let mut stack = to_stack(&REGISTRY, item)?;
     if stack.is_empty() {
         return Ok(0);
     }
@@ -282,7 +280,7 @@ mod tests {
             .enchant("minecraft:efficiency", 5)
             .with_data("prison:jackhammer", "1")
             .with_data("prison:fortune", "2");
-        let stack = to_stack(&spec);
+        let stack = to_stack(&REGISTRY, &spec);
         let Ok(stack) = stack else {
             panic!("spec should build: {stack:?}");
         };
@@ -301,8 +299,10 @@ mod tests {
     #[test]
     fn data_writes_keep_other_entries_and_reject_unnamespaced_keys() {
         steel_registry::init_vanilla_registry();
-        let Ok(mut stack) = to_stack(&ItemSpec::new("minecraft:stick").with_data("a:x", "1"))
-        else {
+        let Ok(mut stack) = to_stack(
+            &REGISTRY,
+            &ItemSpec::new("minecraft:stick").with_data("a:x", "1"),
+        ) else {
             panic!("stick should build");
         };
         assert!(write_data(&mut stack, "b:y", "2").is_ok());

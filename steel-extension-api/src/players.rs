@@ -235,15 +235,15 @@ impl CombatProfile {
 #[stabby::host_api]
 /// Player bindings on `Server`.
 pub mod api {
-    use super::{CombatProfile, MetadataValue, PermissionValue, Uuid};
-    use crate::events::Location;
-    use crate::{ApiResult, GameMode, PlayerId, Server};
     use stabby::{
         option::Option as StableOption, str::Str, string::String as ApiString, vec::Vec as ApiVec,
     };
 
+    use super::{CombatProfile, MetadataValue, PermissionValue, Uuid};
+    use crate::events::Location;
     #[cfg(feature = "host")]
     use crate::host::players as host;
+    use crate::{ApiResult, GameMode, PlayerId, Server};
 
     impl<'a> Server<'a> {
         /// Finds an online player by name, ignoring case.

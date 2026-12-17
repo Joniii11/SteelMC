@@ -87,6 +87,7 @@ pub(crate) fn register_biome(
         temperature: definition.temperature,
         downfall: definition.downfall,
         temperature_modifier: TemperatureModifier::None,
+        creature_world_gen_spawn_probability: None,
         effects: BiomeEffects {
             fog_color: definition.fog_color,
             sky_color: definition.sky_color,

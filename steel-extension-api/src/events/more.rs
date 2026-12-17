@@ -6,15 +6,16 @@
 #[stabby::host_api]
 /// Iteration-2 event handles and subscriptions.
 pub mod api {
-    use crate::command::SenderKind;
-    use crate::events::{ClickKind, EntityInfo, Face, Hand, Location, ToggleKind};
-    use crate::items::ItemSpec;
-    use crate::{BlockPos, GameMode, Hooks, PlayerId, Position, Server, World};
     use stabby::{
         option::Option as StableOption, slice::Slice, str::Str, string::String as ApiString,
         vec::Vec as ApiVec,
     };
 
+    #[cfg(feature = "host")]
+    use steel_core::entity::Entity;
+
+    use crate::command::SenderKind;
+    use crate::events::{ClickKind, EntityInfo, Face, Hand, Location, ToggleKind};
     #[cfg(feature = "host")]
     use crate::host::events::{
         self as host, ChunkLoadAccess, ChunkUnloadAccess, DropItemAccess, EntityDeathAccess,
@@ -25,8 +26,8 @@ pub mod api {
         SwapHandsAccess, ToggleAccess, WeatherChangeAccess, WorldChangeAccess, WorldLoadAccess,
         WorldUnloadAccess,
     };
-    #[cfg(feature = "host")]
-    use steel_core::entity::Entity;
+    use crate::items::ItemSpec;
+    use crate::{BlockPos, GameMode, Hooks, PlayerId, Position, Server, World};
 
     /// A player respawned; the player has a new entity ID.
     #[opaque]

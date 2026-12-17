@@ -11,14 +11,14 @@ use crate::{
     config::ResolvedDomainConfig,
     level_data::WorldGenerationSettings,
     permission::PermissionSubjectIndex,
-    server::test_server_with_worlds_and_config,
+    server::{test_server_with_save_path, test_server_with_worlds_and_config},
     test_support::{fresh_test_world, test_runtime_config},
     world::{
         LevelReader,
-        template::{TemplateChunk, WorldTemplate},
+        template::{TemplateChunk, WorldTemplate, tests::temp_world_dir},
     },
 };
-use std::{slice::from_ref, sync::Weak};
+use std::{fs, slice::from_ref, sync::Weak};
 use steel_registry::{
     vanilla_block_entity_types, vanilla_blocks, vanilla_dimension_types::OVERWORLD,
 };
@@ -125,6 +125,7 @@ fn clones_read_the_template_independently_and_reject_duplicate_keys() -> Result<
             key_a.clone(),
             DomainTarget::NewTemporary,
             overrides,
+            RuntimeStorage::Ram,
         )?;
         assert!(
             server
@@ -132,7 +133,8 @@ fn clones_read_the_template_independently_and_reject_duplicate_keys() -> Result<
                     &template_key,
                     key_a.clone(),
                     DomainTarget::NewTemporary,
-                    overrides
+                    overrides,
+                    RuntimeStorage::Ram
                 )
                 .is_err(),
             "a pending key is refused before preparation"
@@ -142,6 +144,7 @@ fn clones_read_the_template_independently_and_reject_duplicate_keys() -> Result<
             key_b.clone(),
             DomainTarget::NewTemporary,
             overrides,
+            RuntimeStorage::Ram,
         )?;
         finish(&server, id_a).await?;
         finish(&server, id_b).await?;
@@ -151,7 +154,8 @@ fn clones_read_the_template_independently_and_reject_duplicate_keys() -> Result<
                     &template_key,
                     key_a.clone(),
                     DomainTarget::NewTemporary,
-                    overrides
+                    overrides,
+                    RuntimeStorage::Ram
                 )
                 .is_err(),
             "a loaded key is refused"
@@ -224,6 +228,7 @@ fn seed_override_needs_an_empty_generator_template() -> Result<(), String> {
                     seed: Some(5),
                     ..CloneOverrides::default()
                 },
+                RuntimeStorage::Ram,
             )
             .expect_err("a seed override must be refused for a flat template");
         assert!(error.contains("seed override"), "{error}");
@@ -233,7 +238,8 @@ fn seed_override_needs_an_empty_generator_template() -> Result<(), String> {
                     &Identifier::new_static("clone_test", "missing"),
                     Identifier::new_static("clone_seed", "arena"),
                     DomainTarget::NewTemporary,
-                    CloneOverrides::default()
+                    CloneOverrides::default(),
+                    RuntimeStorage::Ram
                 )
                 .is_err()
         );
@@ -242,6 +248,10 @@ fn seed_override_needs_an_empty_generator_template() -> Result<(), String> {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks lasting, missing and closing domain targets"
+)]
 fn clone_joins_a_lasting_domain_and_refuses_missing_or_closing_domains() -> Result<(), String> {
     init_globals();
     let fixture = fresh_test_world("clone_lasting_home");
@@ -281,6 +291,7 @@ fn clone_joins_a_lasting_domain_and_refuses_missing_or_closing_domains() -> Resu
             lasting_key.clone(),
             DomainTarget::Existing,
             overrides,
+            RuntimeStorage::Ram,
         )?;
         finish(&server, id).await?;
         let clone = server
@@ -318,7 +329,8 @@ fn clone_joins_a_lasting_domain_and_refuses_missing_or_closing_domains() -> Resu
                     &template_key,
                     Identifier::new_static("nowhere", "arena"),
                     DomainTarget::Existing,
-                    overrides
+                    overrides,
+                    RuntimeStorage::Ram
                 )
                 .is_err(),
             "a domain that is not loaded is refused"
@@ -330,6 +342,7 @@ fn clone_joins_a_lasting_domain_and_refuses_missing_or_closing_domains() -> Resu
             temporary.clone(),
             DomainTarget::NewTemporary,
             overrides,
+            RuntimeStorage::Ram,
         )?;
         finish(&server, id).await?;
         let destroy = server.destroy_temporary_domain("clone_closing")?;
@@ -339,6 +352,7 @@ fn clone_joins_a_lasting_domain_and_refuses_missing_or_closing_domains() -> Resu
                 Identifier::new_static("clone_closing", "second"),
                 DomainTarget::Existing,
                 overrides,
+                RuntimeStorage::Ram,
             )
             .expect_err("a closing domain refuses new worlds");
         assert!(error.contains("closing"), "{error}");
@@ -385,6 +399,7 @@ fn saved_runtime_world_of_a_lasting_domain_is_not_restored() -> Result<(), Strin
                 spawn: Some(BlockPos::new(0, 80, 0)),
                 ..CloneOverrides::default()
             },
+            RuntimeStorage::Ram,
         )?;
         finish(&server, id).await?;
 
@@ -402,4 +417,105 @@ fn saved_runtime_world_of_a_lasting_domain_is_not_restored() -> Result<(), Strin
         );
         Ok(())
     })
+}
+
+#[test]
+fn disk_clones_save_to_their_folder_and_refuse_an_existing_one() -> Result<(), String> {
+    init_globals();
+    let fixture = fresh_test_world("clone_disk_home");
+    let home = &fixture.world;
+    let save_root = temp_world_dir("disk_clone");
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    runtime.block_on(async {
+        let domain = ResolvedDomainConfig {
+            name: home.domain().to_owned(),
+            default_world: home.key.clone(),
+            worlds: vec![home.key.clone()],
+        };
+        let server = test_server_with_save_path(
+            domain.name.clone(),
+            from_ref(&domain),
+            from_ref(home),
+            PermissionSubjectIndex::new(),
+            test_runtime_config(16),
+            None,
+            Some(save_root.clone()),
+        )
+        .await?;
+        let template_key = Identifier::new_static("clone_test", "template");
+        server.register_ready_template(chest_template(
+            template_key.clone(),
+            Identifier::from_steel("empty"),
+        ));
+        let key = Identifier::new_static("disk_clone", "arena");
+        let overrides = CloneOverrides {
+            spawn: Some(BlockPos::new(0, 80, 0)),
+            ..CloneOverrides::default()
+        };
+        let id = server.clone_world(
+            &template_key,
+            key.clone(),
+            DomainTarget::NewTemporary,
+            overrides,
+            RuntimeStorage::Disk,
+        )?;
+        finish(&server, id).await?;
+        let world = server.worlds.get(&key).ok_or("disk clone not published")?;
+        assert_eq!(
+            world.get_block_state(CHEST_POS),
+            vanilla_blocks::CHEST.default_state(),
+            "the template's chunks were written to the clone's region files"
+        );
+        assert!(world.set_block(
+            CHEST_POS,
+            vanilla_blocks::AIR.default_state(),
+            UpdateFlags::UPDATE_ALL
+        ));
+        drop(world);
+        let removal = server.remove_world(&key)?;
+        finish(&server, removal).await?;
+
+        // Removal saved the edit: the folder reloads as a template without the chest.
+        let folder = save_root.join("disk_clone").join("worlds").join("arena");
+        let saved_key = Identifier::new_static("clone_test", "saved");
+        let load = server.load_world_template(saved_key.clone(), folder)?;
+        finish(&server, load).await?;
+        let reloaded = Identifier::new_static("disk_reload", "arena");
+        let id = server.clone_world(
+            &saved_key,
+            reloaded.clone(),
+            DomainTarget::NewTemporary,
+            overrides,
+            RuntimeStorage::Ram,
+        )?;
+        finish(&server, id).await?;
+        let world = server.worlds.get(&reloaded).ok_or("reload not published")?;
+        assert_eq!(
+            world.get_block_state(CHEST_POS),
+            vanilla_blocks::AIR.default_state()
+        );
+
+        let occupied = save_root.join("disk_taken").join("worlds").join("arena");
+        let marker = occupied.join("keep.txt");
+        fs::create_dir_all(&occupied).map_err(|e| e.to_string())?;
+        fs::write(&marker, "user data").map_err(|e| e.to_string())?;
+        let id = server.clone_world(
+            &template_key,
+            Identifier::new_static("disk_taken", "arena"),
+            DomainTarget::NewTemporary,
+            overrides,
+            RuntimeStorage::Disk,
+        )?;
+        let error = finish(&server, id)
+            .await
+            .expect_err("an existing folder is refused");
+        assert!(error.contains("already exists"), "{error}");
+        assert!(marker.exists(), "a refused clone never removes the folder");
+        Ok::<_, String>(())
+    })?;
+    let _ = fs::remove_dir_all(&save_root);
+    Ok(())
 }

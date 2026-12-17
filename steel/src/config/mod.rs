@@ -8,11 +8,6 @@ mod groups;
 mod logging;
 mod server;
 
-pub use crate::resource_pack::{ResourcePackConfig, ResourcePackMode};
-pub use groups::FilePermissionGroupStore;
-pub use logging::{LogConfig, LogLevel, LogTimeFormat, RotationTimeFormat};
-pub use server::{ServerConfig, ThreadConfig};
-
 use std::{
     collections::BTreeMap,
     fs,
@@ -21,12 +16,17 @@ use std::{
 };
 
 use serde::Deserialize;
+
 use steel_core::{
     config::WorldsConfig,
     permission::{PermissionGroupStore, PermissionGroupsConfig},
 };
 
 use self::{groups::load_or_create_groups, server::validate};
+pub use crate::resource_pack::{ResourcePackConfig, ResourcePackMode};
+pub use groups::FilePermissionGroupStore;
+pub use logging::{LogConfig, LogLevel, LogTimeFormat, RotationTimeFormat};
+pub use server::{ServerConfig, ThreadConfig};
 
 #[cfg(feature = "stand-alone")]
 const DEFAULT_FAVICON: &[u8] = include_bytes!("../../../package-content/favicon.png");

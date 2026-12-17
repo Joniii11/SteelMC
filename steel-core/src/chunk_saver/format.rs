@@ -31,8 +31,9 @@
 use std::io;
 
 use glam::IVec3;
-use steel_utils::{BoundingBox, Identifier, PackedChunkPos};
 use wincode::{SchemaRead, SchemaWrite};
+
+use steel_utils::{BoundingBox, Identifier, PackedChunkPos};
 
 use crate::chunk::status::ChunkStatus;
 
@@ -64,7 +65,8 @@ pub const REGION_MAGIC: [u8; 4] = *b"STLR";
 /// v24: Persist temporary terrain restoration with its chunk.
 /// v25: Replace terrain-specific records with namespaced block attachments.
 /// v26: Persist chunk inhabited time alongside block attachments.
-pub const FORMAT_VERSION: u16 = 26;
+/// v27: Added the chunk light-correct flag.
+pub const FORMAT_VERSION: u16 = 27;
 
 /// Number of chunks per region side (32×32 = 1024 chunks per region).
 pub const REGION_SIZE: usize = 32;
@@ -393,6 +395,8 @@ pub struct PersistentLightData {
     pub block: Vec<PersistentLightSection>,
     /// Sky-light sections indexed by light-section index.
     pub sky: Vec<PersistentLightSection>,
+    /// Vanilla `isLightOn`: whether the stored light is complete. Loading without it relights.
+    pub correct: bool,
 }
 
 /// One persisted chunk-owned light section.

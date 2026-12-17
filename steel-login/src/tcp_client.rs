@@ -14,36 +14,6 @@ use std::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use steel_core::player::{
-    ClientInformation, PlayerConnection,
-    connection::{
-        JavaNetworkReader, JavaNetworkWriter, JavaTransportRead, JavaTransportWrite, OutboundPacket,
-    },
-};
-use steel_core::server::Server;
-use steel_protocol::{
-    packet_reader::TCPNetworkDecoder,
-    packet_traits::{ClientPacket, CompressionInfo, EncodedPacket, ServerPacket},
-    packet_writer::TCPNetworkEncoder,
-    packets::{
-        common::{
-            CDisconnect, CKeepAlive, CResourcePackPush, SClientInformation, SCustomPayload,
-            SKeepAlive, SPingRequest, SResourcePack,
-        },
-        config::SSelectKnownPacks,
-        handshake::{ClientIntent, SClientIntention},
-        login::{CLoginDisconnect, SHello, SKey},
-    },
-    utils::{ConnectionProtocol, PacketError, RawPacket},
-};
-use steel_registry::packets::{
-    CURRENT_MC_PROTOCOL, config, handshake, login as login_packets, status,
-};
-use steel_utils::{
-    MC_VERSION,
-    locks::{AsyncMutex, SyncMutex},
-    translations,
-};
 use text_components::{
     TextComponent, content::Resolvable, custom::CustomData, resolving::TextResolutor,
 };
@@ -61,6 +31,33 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
+use steel_core::player::{
+    ClientInformation, PlayerConnection,
+    connection::{
+        JavaNetworkReader, JavaNetworkWriter, JavaTransportRead, JavaTransportWrite, OutboundPacket,
+    },
+};
+use steel_core::server::Server;
+use steel_protocol::packet_reader::TCPNetworkDecoder;
+use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket, ServerPacket};
+use steel_protocol::packet_writer::TCPNetworkEncoder;
+use steel_protocol::packets::common::{
+    CDisconnect, CKeepAlive, CResourcePackPush, SClientInformation, SCustomPayload, SKeepAlive,
+    SPingRequest, SResourcePack,
+};
+use steel_protocol::packets::config::SSelectKnownPacks;
+use steel_protocol::packets::handshake::{ClientIntent, SClientIntention};
+use steel_protocol::packets::login::{CLoginDisconnect, SHello, SKey};
+use steel_protocol::utils::{ConnectionProtocol, PacketError, RawPacket};
+use steel_registry::packets::{
+    CURRENT_MC_PROTOCOL, config, handshake, login as login_packets, status,
+};
+use steel_utils::{
+    MC_VERSION,
+    locks::{AsyncMutex, SyncMutex},
+    translations,
+};
+
 use crate::pre_play_state::{
     ConfigurationPhase, PacketSequenceError, PrePlayPacket, PrePlayPhase, PrePlayState,
 };
@@ -75,7 +72,7 @@ pub(crate) struct LoginDeadline {
 }
 
 impl LoginDeadline {
-    const fn from_start_tick(start_tick: u64) -> Self {
+    pub(crate) const fn from_start_tick(start_tick: u64) -> Self {
         Self {
             // Vanilla initializes its counter to zero and checks `tick++ == 600`.
             expires_at_tick: start_tick.saturating_add(MAX_TICKS_BEFORE_LOGIN + 1),

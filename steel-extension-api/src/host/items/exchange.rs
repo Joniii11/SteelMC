@@ -2,7 +2,7 @@
 use super::*;
 
 pub(crate) fn checked_stack(spec: &ItemSpec) -> Result<ItemStack, String> {
-    let stack = to_stack(spec)?;
+    let stack = to_stack(&REGISTRY, spec)?;
     if stack.count() != spec.count
         || stack.count() > stack.max_stack_size()
         || (stack.is_empty() && spec != &ItemSpec::empty())
@@ -160,8 +160,9 @@ fn exchange(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::{init_vanilla_registry, vanilla_items};
+
+    use super::*;
 
     #[test]
     fn full_inventory_is_unchanged_unless_the_complete_purchase_fits() {

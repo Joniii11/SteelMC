@@ -14,21 +14,23 @@ mod results;
 pub mod types;
 mod value;
 pub(crate) mod values_api;
-use crate::{BlockPos, BlockState, World};
-pub use results::{InteractionResult, MovementResult};
-use stabby::option::Option as StableOption;
 #[cfg(feature = "host")]
 use std::sync::Arc;
+
+use stabby::option::Option as StableOption;
+
+use crate::{BlockPos, BlockState, World};
+pub use results::{InteractionResult, MovementResult};
 use types::{
-    Block, BlockEntity, BlockEntityBorrow, BlockEntityCreation, BlockEntityRef, BlockEntityTicker,
-    BlockEntityType, BlockHit, BlockLootContext, BlockPlaceContext, BonemealableRef, BrushableData,
-    ChestSounds, ClipHit, CollisionBoxes, CollisionContext, Direction, DyeColor, Entity,
-    EntityType, Explosion, ExplosionDropConsumer, FallDamage, FallDamageRef, FallOnContext,
-    FallableRef, Fluid, FluidState, GameEventListener, GrowingPlantHeadRef, InsideBlockEffects,
-    InteractionHand, Inventory, ItemStack, ItemStackRef, ItemStacks, LandingContext, LevelAccessor,
-    LevelReader, PathComputationType, PickupResult, PlacementSource, Player, Projectile, RailRef,
-    ScheduledTickAccess, SignalQueryContext, SupportType, UpdateFlags, Vector3, VoxelShape,
-    WeakWorld, WorldRef,
+    AnalogSignal, Block, BlockEntity, BlockEntityBorrow, BlockEntityCreation, BlockEntityRef,
+    BlockEntityTicker, BlockEntityType, BlockHit, BlockLootContext, BlockPlaceContext,
+    BonemealableRef, BrushableData, ChestSounds, ClipHit, CollisionBoxes, CollisionContext,
+    Direction, DyeColor, Entity, EntityType, Explosion, ExplosionDropConsumer, FallDamage,
+    FallDamageRef, FallOnContext, FallableRef, Fluid, FluidState, GameEventListener,
+    GrowingPlantHeadRef, InsideBlockEffects, InteractionHand, Inventory, ItemStack, ItemStackRef,
+    ItemStacks, LandingContext, LevelAccessor, LevelReader, PathComputationType, PickupResult,
+    PlacementSource, Player, Projectile, RailRef, ScheduledTickAccess, SignalQueryContext,
+    SupportType, UpdateFlags, Vector3, VoxelShape, WeakWorld, WorldRef,
 };
 
 include!("schema.rs");

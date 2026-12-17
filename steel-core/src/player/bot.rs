@@ -1,17 +1,19 @@
 //! Host-controlled players retain normal living physics, tools, reach, and mining speed.
 //! Input expires after one actor tick; extensions must keep supplying active controls.
-use super::game_mode::block_breaking::{BlockBreakAction, get_destroy_progress};
-use crate::{
-    entity::{Entity, LivingEntity, LivingTravelInput},
-    player::{Player, PlayerInput},
-};
 use std::mem;
+
 use steel_registry::{
     blocks::{block_state_ext::BlockStateExt, properties::Direction},
     vanilla_blocks,
 };
 use steel_utils::ChunkPos;
 use steel_utils::{BlockPos, locks::SyncMutex};
+
+use super::game_mode::block_breaking::{BlockBreakAction, get_destroy_progress};
+use crate::{
+    entity::{Entity, LivingTravelInput, prelude::*},
+    player::{Player, PlayerInput},
+};
 /// Input for one server-controlled player tick.
 #[derive(Clone, Copy, Debug)]
 pub struct BotInput {
@@ -72,13 +74,14 @@ impl Player {
         };
         self.set_rotation((input.yaw, input.pitch.clamp(-90.0, 90.0)));
         self.movement.lock().set_last_client_input(input.movement);
-        self.set_travel_input(LivingTravelInput::new(
+        let living = self.living();
+        living.set_travel_input(LivingTravelInput::new(
             input.movement.left_intent(),
             0.0,
             input.movement.forward_intent(),
         ));
-        self.set_jumping(input.movement.jump());
-        self.set_sprinting(input.movement.sprint());
+        living.set_jumping(input.movement.jump());
+        living.set_sprinting(input.movement.sprint());
         let world = self.get_world();
         let target = input.dig.filter(|pos| {
             self.is_within_block_interaction_range(*pos)

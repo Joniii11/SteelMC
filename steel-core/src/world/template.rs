@@ -1,6 +1,6 @@
 //! Immutable, shareable snapshot of a saved world that runtime clones read from.
 use std::{
-    fmt,
+    fmt, io,
     path::{Path, PathBuf},
 };
 
@@ -9,13 +9,13 @@ use steel_utils::{ChunkPos, Identifier, types::Difficulty};
 
 use crate::{
     chunk::status::ChunkStatus,
-    chunk_saver::RegionReader,
-    level_data::{LevelData, SpawnPoint, WorldGenerationSettings},
+    chunk_saver::{RegionManager, RegionReader},
+    level_data::{LevelData, SpawnPoint, WorldBorderData, WorldGenerationSettings},
     worldgen::generator::registry::WorldGeneratorRegistry,
 };
 
 /// Name of the region directory inside a world folder.
-const REGION_DIRECTORY: &str = "region";
+pub const REGION_DIRECTORY: &str = "region";
 
 /// One chunk of a template: its persisted status and compressed `PersistentChunk` bytes
 /// without entities.
@@ -28,7 +28,7 @@ pub struct TemplateChunk {
 
 /// A saved world read into memory. Never written; shared as `Arc<WorldTemplate>`.
 ///
-/// Game rules, world border, weather, tickets and `data/` are not carried over.
+/// Game rules, weather, tickets and `data/` are not carried over.
 pub struct WorldTemplate {
     /// Registry key chosen by the caller.
     pub key: Identifier,
@@ -42,6 +42,8 @@ pub struct WorldTemplate {
     pub spawn: SpawnPoint,
     /// Saved difficulty, the default for clones.
     pub difficulty: Difficulty,
+    /// Saved world border, the starting border of clones.
+    pub world_border: WorldBorderData,
     chunks: FxHashMap<ChunkPos, TemplateChunk>,
 }
 
@@ -89,6 +91,7 @@ impl WorldTemplate {
             seed: level_data.seed,
             spawn: level_data.spawn,
             difficulty: level_data.difficulty,
+            world_border: level_data.world_border,
             chunks,
         })
     }
@@ -132,6 +135,7 @@ impl WorldTemplate {
             seed: 0,
             spawn: SpawnPoint::default(),
             difficulty: Difficulty::default(),
+            world_border: WorldBorderData::default(),
             chunks,
         }
     }
@@ -146,6 +150,21 @@ impl WorldTemplate {
     #[must_use]
     pub fn chunk_count(&self) -> usize {
         self.chunks.len()
+    }
+
+    /// Writes every chunk into region files under `region_dir`, without entities.
+    ///
+    /// # Errors
+    /// Returns the first I/O error.
+    pub async fn write_regions(&self, region_dir: &Path) -> io::Result<()> {
+        // ponytail: region file reopened per chunk; batch by region if large templates clone slowly.
+        let regions = RegionManager::new(region_dir);
+        for (pos, chunk) in &self.chunks {
+            regions
+                .save_compressed_chunk(*pos, chunk.status, &chunk.payload)
+                .await?;
+        }
+        regions.close_all().await
     }
 
     /// Bytes held by chunk payloads.
@@ -240,6 +259,27 @@ pub(crate) mod tests {
         assert_eq!(template.chunk_count(), 0);
         assert_eq!(template.seed, 77);
         assert!(!dir.join("region").exists());
+    }
+
+    #[tokio::test]
+    async fn saved_world_border_is_kept_for_clones() {
+        init_vanilla_registry();
+        let dir = temp_world_dir("border");
+        let mut data = LevelData::new_with_seed(77);
+        data.generation = Some(flat_settings(OVERWORLD.min_y, OVERWORLD.height));
+        data.world_border.center_x = 12.5;
+        data.world_border.size = 150.0;
+        data.save_game_rules();
+        fs::write(
+            dir.join("level.toml"),
+            toml::to_string_pretty(&data).expect("level data should serialize"),
+        )
+        .expect("level.toml should be written");
+
+        let template = load(&dir).await.expect("template should load");
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(template.world_border, data.world_border);
     }
 
     #[tokio::test]

@@ -37,9 +37,11 @@ mod region_manager;
 mod region_reader;
 pub mod registry;
 mod storage;
+mod structure_info;
 
 pub use format::*;
 pub use ram_only::*;
 pub use region_manager::*;
 pub use region_reader::*;
 pub use storage::*;
+pub use structure_info::ChunkStructureInfo;

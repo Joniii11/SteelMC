@@ -1,11 +1,10 @@
 use steel_utils::{BlockPos, SectionPos};
 
-use crate::chunk::section::Sections;
-
 use super::{
     DATA_LAYER_EDGE, DATA_LAYER_SIZE, LightLayer, LightSectionRange, LightSectionRangeError,
     MAX_LIGHT_LEVEL,
 };
+use crate::chunk::section::Sections;
 
 /// Error returned when a chunk light emptiness map has the wrong length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -387,6 +386,9 @@ pub struct ChunkLightData {
     pub block: ChunkLightLayerStorage,
     /// Sky light sections and section emptiness metadata.
     pub sky: ChunkLightLayerStorage,
+    /// Vanilla `isLightCorrect`: whether the light stage finished for this chunk. Loading a chunk
+    /// without it re-propagates light from its sources.
+    pub correct: bool,
 }
 
 impl ChunkLightData {
@@ -400,6 +402,7 @@ impl ChunkLightData {
                 range.chunk_section_count(),
             ),
             sky: ChunkLightLayerStorage::new(LightLayer::Sky, range, range.chunk_section_count()),
+            correct: false,
         })
     }
 

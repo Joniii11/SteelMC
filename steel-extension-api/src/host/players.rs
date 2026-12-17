@@ -1,17 +1,11 @@
 //! Host implementations of player bindings.
-use super::events::{parse_text, player_id};
-use crate::{
-    ApiResult, GameMode, PlayerId,
-    events::Location,
-    players::{
-        CombatProfile, CombatStyle, KnockbackConfig, MetadataKind, MetadataValue, PermissionValue,
-    },
-};
+use std::sync::Arc;
+
 use glam::DVec3;
 use stabby::{string::String as ApiString, vec::Vec as ApiVec};
-use std::sync::Arc;
+
 use steel_core::{
-    entity::{Entity, LivingEntity},
+    entity::{Entity, prelude::*},
     extension::events::TeleportCause,
     inventory::container::Container,
     permission::{PermissionExpr, PermissionKey, PermissionMetadataValue, PermissionState},
@@ -23,6 +17,15 @@ use steel_registry::{
     REGISTRY, RegistryExt, data_components::vanilla_components::CUSTOM_NAME, item_stack::ItemStack,
 };
 use steel_utils::{Identifier, types::GameType};
+
+use super::events::{parse_text, player_id};
+use crate::{
+    ApiResult, GameMode, PlayerId,
+    events::Location,
+    players::{
+        CombatProfile, CombatStyle, KnockbackConfig, MetadataKind, MetadataValue, PermissionValue,
+    },
+};
 
 pub(crate) fn set_armor_viewers(
     server: &CoreServer,
@@ -115,13 +118,13 @@ pub(crate) fn world_keys(server: &CoreServer) -> ApiVec<ApiString> {
 }
 
 pub(crate) fn health(server: &CoreServer, id: PlayerId) -> ApiResult<f32> {
-    with_player(server, id, |p| p.get_health())
+    with_player(server, id, |p| p.living().health())
         .map_err(ApiString::from)
         .into()
 }
 
 pub(crate) fn max_health(server: &CoreServer, id: PlayerId) -> ApiResult<f32> {
-    with_player(server, id, |p| p.get_max_health())
+    with_player(server, id, |p| p.living().max_health())
         .map_err(ApiString::from)
         .into()
 }
@@ -130,7 +133,7 @@ pub(crate) fn set_health(server: &CoreServer, id: PlayerId, health: f32) -> Resu
     if !health.is_finite() {
         return Err("health must be finite".into());
     }
-    find(server, id)?.set_health(health);
+    find(server, id)?.living().set_health(health);
     Ok(())
 }
 

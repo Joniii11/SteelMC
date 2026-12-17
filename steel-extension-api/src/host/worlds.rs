@@ -1,20 +1,23 @@
 //! Host side of world visits, time, weather, item drops, entities and extension messaging.
-use super::{items::to_stack, players::find};
-use crate::{PlayerId, Position, World, items::ItemSpec, worlds::Weather};
-use glam::DVec3;
 use std::sync::Arc;
+
+use glam::DVec3;
+
 use steel_core::{
     entity::{Entity, RemovalReason, next_entity_id},
     inventory::container::Container,
     server::Server as CoreServer,
-    world::World as CoreWorld,
+    world::{MAX_WORLD_BORDER_SIZE, MIN_WORLD_BORDER_SIZE, World as CoreWorld},
 };
 use steel_protocol::packets::{
     common::CCustomPayload,
     game::{CAddEntity, SoundSource},
 };
-use steel_registry::{RegistryEntry, sound_events, vanilla_entities};
+use steel_registry::{REGISTRY, RegistryEntry, sound_events, vanilla_entities};
 use steel_utils::Identifier;
+
+use super::{items::to_stack, players::find};
+use crate::{PlayerId, Position, World, items::ItemSpec, worlds::Weather};
 
 /// Vanilla `LightningBolt` thunder is heard from 10 000 blocks; the impact from nearby.
 const THUNDER_VOLUME: f32 = 10_000.0;
@@ -101,6 +104,24 @@ pub(crate) fn set_day_time(world: &CoreWorld, ticks: i64) -> Result<(), String> 
     world
         .set_clock_total_ticks(clock, ticks)
         .ok_or_else(|| "this world does not track its day clock".to_owned())
+}
+
+pub(crate) fn set_world_border_size(
+    world: &CoreWorld,
+    size: f64,
+    ticks: i64,
+) -> Result<(), String> {
+    if !(MIN_WORLD_BORDER_SIZE..=MAX_WORLD_BORDER_SIZE).contains(&size) {
+        return Err(format!(
+            "world border size must be from {MIN_WORLD_BORDER_SIZE} to {MAX_WORLD_BORDER_SIZE}"
+        ));
+    }
+    let moved = if ticks > 0 {
+        world.lerp_world_border_size_between(world.world_border_size(), size, ticks)
+    } else {
+        world.set_world_border_size(size)
+    };
+    moved.map_err(|error| error.to_string())
 }
 
 pub(crate) fn weather(world: &CoreWorld) -> Weather {
@@ -196,7 +217,7 @@ pub(crate) fn drop_item(
     position: Position,
     item: &ItemSpec,
 ) -> Result<i32, String> {
-    let stack = to_stack(item)?;
+    let stack = to_stack(&REGISTRY, item)?;
     if stack.is_empty() {
         return Err("cannot drop an empty stack".into());
     }
@@ -231,7 +252,7 @@ pub(crate) fn count_dropped_items(
     let count = drops
         .iter()
         .filter_map(|entity| {
-            let stack = entity.as_ref().downcast_ref::<ItemEntity>()?.get_item();
+            let stack = entity.as_ref().downcast_ref::<ItemEntity>()?.item();
             stack.is(item).then(|| stack.count().cast_unsigned())
         })
         .fold(0u32, u32::saturating_add);
@@ -248,7 +269,7 @@ pub(crate) fn drop_item_with_velocity(
     if !position.is_finite() || !velocity.is_finite() {
         return Err("item position and velocity must be finite".into());
     }
-    let stack = to_stack(item)?;
+    let stack = to_stack(&REGISTRY, item)?;
     world
         .spawn_item_with_velocity(position, stack, velocity)
         .map(|entity| entity.id())

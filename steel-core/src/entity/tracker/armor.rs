@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
 use rustc_hash::FxHashSet;
+use uuid::Uuid;
+
 use steel_protocol::packets::game::EquipmentSlotItem;
 use steel_registry::equipment::EquipmentSlotType;
-use uuid::Uuid;
 
 use super::EntityTracker;
 

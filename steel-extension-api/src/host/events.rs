@@ -1,37 +1,31 @@
 //! Core event handlers that call native extension callbacks.
-use super::HookRegistration;
-use crate::{
-    BlockPos, PlayerId, Position,
-    events::{
-        EntityInfo, EventPriority, Face, Hand, InteractAction, Location,
-        api::{
-            BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, ChatEvent, CommandEvent,
-            DamageEvent, DeathEvent, InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent,
-            TeleportEvent,
-        },
-    },
-};
+use std::sync::Arc;
+
 use glam::DVec3;
 use stabby::{option::Option as StableOption, string::String as ApiString};
-use std::sync::Arc;
-use steel_core::{
-    entity::Entity,
-    extension::{
-        EventHandler, EventPriority as CorePriority,
-        events::{
-            BlockBreakEvent as CoreBreak, BlockPlaceEvent as CorePlace,
-            BucketEmptyEvent as CoreBucketEmpty, EntityDamageEvent, EntityInfo as CoreEntityInfo,
-            InteractAction as CoreAction, PlayerChatEvent, PlayerCommandEvent, PlayerDeathEvent,
-            PlayerInteractEvent, PlayerJoinEvent, PlayerMoveEvent, PlayerPreLoginEvent,
-            PlayerQuitEvent, PlayerTeleportEvent,
-        },
-    },
-    player::Player,
-    server::Server as CoreServer,
-    world::World,
-};
-use steel_utils::{Direction, Identifier, types::InteractionHand};
 use text_components::{NbtValue, TextComponent};
+
+use steel_core::entity::Entity;
+use steel_core::extension::events::{
+    BlockBreakEvent as CoreBreak, BlockPlaceEvent as CorePlace,
+    BucketEmptyEvent as CoreBucketEmpty, EntityDamageEvent, EntityInfo as CoreEntityInfo,
+    InteractAction as CoreAction, PlayerChatEvent, PlayerCommandEvent, PlayerDeathEvent,
+    PlayerInteractEvent, PlayerJoinEvent, PlayerMoveEvent, PlayerPreLoginEvent, PlayerQuitEvent,
+    PlayerTeleportEvent,
+};
+use steel_core::extension::{EventHandler, EventPriority as CorePriority};
+use steel_core::player::Player;
+use steel_core::server::Server as CoreServer;
+use steel_core::world::World;
+use steel_utils::{Direction, Identifier, types::InteractionHand};
+
+use super::HookRegistration;
+use crate::events::api::{
+    BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, ChatEvent, CommandEvent, DamageEvent,
+    DeathEvent, InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent, TeleportEvent,
+};
+use crate::events::{EntityInfo, EventPriority, Face, Hand, InteractAction, Location};
+use crate::{BlockPos, PlayerId, Position};
 
 /// Mutable access to a player event, with the server that owns the player.
 pub(crate) struct Access<'a, E> {
@@ -548,6 +542,8 @@ pub(crate) fn redirect_teleport(
 }
 
 // Iteration-2 events; the extension bindings call these generated functions directly.
+use steel_core::extension::events as core;
+
 use crate::events::more::api::{
     ChunkLoadEvent, ChunkUnloadEvent, DropItemEvent, EntityDeathEvent, EntitySpawnEvent,
     ExpChangeEvent, ExplosionEvent, FinishUseEvent, FoodLevelChangeEvent, GameModeChangeEvent,
@@ -556,7 +552,6 @@ use crate::events::more::api::{
     ServerCommandEvent, ServerListPingEvent, SignChangeEvent, SwapHandsEvent, ToggleEvent,
     WeatherChangeEvent, WorldChangeEvent, WorldLoadEvent, WorldUnloadEvent,
 };
-use steel_core::extension::events as core;
 
 player_handler!(
     RespawnHandler,

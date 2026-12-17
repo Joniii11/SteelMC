@@ -1,5 +1,7 @@
 //! Knockback, blocking, and mixed-profile combat dispatch.
 
+use std::borrow::Cow;
+
 use glam::DVec3;
 use steel_math::trig;
 use steel_protocol::packets::game::CSetEntityMotion;
@@ -9,7 +11,7 @@ use steel_registry::{RegistryHolderSet, vanilla_entities};
 use steel_utils::Identifier;
 
 use crate::combat::{CombatProfile, CombatStyle, MixedCombatPolicy};
-use crate::entity::{Entity, LivingEntity};
+use crate::entity::{Entity, Living, prelude::*};
 use crate::player::Player;
 
 /// Attack-speed modifier added to `minecraft:attack_speed` in Classic mode so modern clients
@@ -86,7 +88,7 @@ pub fn apply_attack_knockback(
             CombatStyle::Modern => {
                 if let Some(living_target) = target.as_living_entity() {
                     receive_knockback(
-                        living_target,
+                        &living_target,
                         victim_profile,
                         extra_strength,
                         yaw_sin,
@@ -110,7 +112,7 @@ pub fn apply_attack_knockback(
             current_vel.z * slowdown,
         );
         attacker.set_velocity(slowed);
-        attacker.set_sprinting(false);
+        attacker.living().set_sprinting(false);
         if kb.sync_attacker_slowdown {
             let known = attacker.known_movement();
             let client_slowed = DVec3::new(known.x * slowdown, known.y, known.z * slowdown);
@@ -134,7 +136,7 @@ pub fn apply_attack_knockback(
 /// Mirrors vanilla `LivingEntity::knockback` for [`CombatStyle::Modern`] and MC 1.8.8
 /// `EntityLiving::a(Entity, float, double, double)` for [`CombatStyle::Classic`].
 pub fn receive_knockback(
-    entity: &dyn LivingEntity,
+    entity: &Living<'_>,
     profile: &CombatProfile,
     mut power: f64,
     mut xd: f64,
@@ -217,7 +219,8 @@ pub fn classic_sword_blocks_attacks() -> BlocksAttacks {
         .expect("classic sword blocking reduction constants are valid");
     let item_damage = ItemDamageFunction::new(0.0, 0.0, 0.0)
         .expect("classic sword blocking item damage constants are valid");
-    let bypassed_by = RegistryHolderSet::Tag(Identifier::vanilla_static("bypasses_armor"));
+    let bypassed_by =
+        RegistryHolderSet::Tag(Cow::Owned(Identifier::vanilla_static("bypasses_armor")));
     BlocksAttacks::new(
         0.0,
         0.0,

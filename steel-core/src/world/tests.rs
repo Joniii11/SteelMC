@@ -1,8 +1,9 @@
-use super::*;
 use std::{
     sync::{Arc, Weak},
     thread,
 };
+
+use uuid::Uuid;
 
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::sound_event::SoundEventHolder;
@@ -10,17 +11,24 @@ use steel_registry::{
     init_vanilla_registry, sound_events, stat::vanilla_stat_types, vanilla_custom_stats,
     vanilla_damage_types, vanilla_entities, vanilla_fluids, vanilla_game_rules, vanilla_items,
 };
-use uuid::Uuid;
 
+use super::*;
 use crate::behavior::init_behaviors;
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
+use crate::entity::EntityMethods;
+use crate::entity::WeakSelf;
+use crate::entity::prelude::*;
 use crate::entity::{
-    DEATH_DURATION, Entity, EntityBase, LivingEntity, damage::DamageSource, entities::PigEntity,
+    DEATH_DURATION, EntityBase,
+    damage::DamageSource,
+    entities::{ChickenEntity, PigEntity},
     next_entity_id,
 };
+use crate::entity::{EntityProps, EntityTable};
 use crate::player::{Player, ResetReason};
 use crate::test_support::{
-    TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk, test_world, tick_test_world,
+    TestPlayerBuilder, fresh_loaded_test_world, fresh_test_world, insert_ready_full_chunk,
+    test_world, tick_test_world,
 };
 
 const FIRST_HALF: BlockLocalAabb = BlockLocalAabb::new(0.0, 0.0, 0.0, 0.5, 1.0, 1.0);
@@ -29,10 +37,12 @@ static SPLIT_BLOCK: &[BlockLocalAabb] = &[FIRST_HALF, SECOND_HALF];
 
 #[test]
 fn container_drop_clears_only_committed_slots_after_spawn_listeners_return() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use steel_utils::{Downcast, locks::IntoShared};
+
     use crate::extension::{EventHandler, EventPriority, Extensions, events::EntitySpawnEvent};
     use crate::inventory::container::{Container, SimpleContainer};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use steel_utils::{Downcast, locks::IntoShared};
     struct Listener {
         source: Arc<SyncMutex<SimpleContainer>>,
         calls: AtomicUsize,
@@ -97,7 +107,7 @@ fn container_drop_clears_only_committed_slots_after_spawn_listeners_return() {
             entity
                 .as_ref()
                 .downcast_ref::<ItemEntity>()
-                .map(|drop| drop.get_item().item().key.to_string())
+                .map(|drop| drop.item().item().key.to_string())
         })
         .collect();
     items.sort();
@@ -130,8 +140,8 @@ fn respawn_world_handoff_requires_the_exact_old_player() {
         |player_id| (player_id == old.id()).then(|| Arc::clone(&old)),
     );
     assert_eq!(world.entity_tracker().tracking_player_ids(2), [old.id()]);
-    old.set_sleeping_pos(BlockPos::new(0, 64, 0));
-    assert!(old.is_sleeping());
+    old.living().set_sleeping_pos(BlockPos::new(0, 64, 0));
+    assert!(old.living().is_sleeping());
 
     assert!(world.detach_player_for_respawn(&old, true));
     let Some(retained) = world.players.get_by_uuid(&uuid) else {
@@ -145,7 +155,7 @@ fn respawn_world_handoff_requires_the_exact_old_player() {
         Vec::<i32>::new()
     );
     assert!(old.last_tracking_view.lock().is_none());
-    assert!(!old.is_sleeping());
+    assert!(!old.living().is_sleeping());
     assert!(old.try_set_position(DVec3::new(1.0, 64.0, 1.0)).is_ok());
 
     let leave_game = vanilla_stat_types::CUSTOM.get(&vanilla_custom_stats::LEAVE_GAME);
@@ -187,12 +197,12 @@ fn disconnect_while_riding_removes_the_vehicle_like_vanilla() {
     let world = &world_fixture.world;
     insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
-    let vehicle: SharedEntity = Arc::new(PigEntity::new(
+    let vehicle: SharedEntity = PigEntity::new(
         &vanilla_entities::PIG,
         next_entity_id(),
         DVec3::new(1.0, 64.0, 1.0),
         Arc::downgrade(world),
-    ));
+    );
     world
         .try_add_entity(Arc::clone(&vehicle))
         .expect("the test vehicle should attach to the loaded chunk");
@@ -250,9 +260,8 @@ fn sound_range_uses_event_range_and_strict_vanilla_boundary() {
 #[test]
 fn face_directed_item_drops_respect_block_drops_game_rule() {
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("face_drop_game_rule");
+    let world_fixture = fresh_loaded_test_world("face_drop_game_rule");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     assert!(world.set_game_rule(&vanilla_game_rules::BLOCK_DROPS, false));
 
     let dropped = world.pop_resource_from_face(
@@ -268,9 +277,8 @@ fn face_directed_item_drops_respect_block_drops_game_rule() {
 fn generic_shape_update_does_not_schedule_non_source_fluid() {
     init_vanilla_registry();
     init_behaviors();
-    let world_fixture = fresh_test_world("shape_update_fluid_ownership");
+    let world_fixture = fresh_loaded_test_world("shape_update_fluid_ownership");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let pos = BlockPos::new(0, 64, 0);
     let flowing_water = vanilla_blocks::WATER
         .default_state()
@@ -351,6 +359,7 @@ impl TrackerTestEntity {
                 DVec3::ZERO,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
         })
     }
@@ -366,6 +375,11 @@ impl Entity for TrackerTestEntity {
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
     }
+}
+
+impl EntityTable for TrackerTestEntity {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 
 #[test]
@@ -743,18 +757,14 @@ fn navigating_mob_tracker_tracks_only_pathfinder_mobs() {
 
     let tracker = NavigatingMobTracker::new();
     let non_pathfinder = TrackerTestEntity::shared(1);
-    let pig: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
-        2,
-        DVec3::ZERO,
-        Weak::new(),
-    ));
+    let chicken: SharedEntity =
+        ChickenEntity::new(&vanilla_entities::CHICKEN, 2, DVec3::ZERO, Weak::new());
 
     tracker.track(&non_pathfinder);
     assert_eq!(tracker.ids().len(), 0);
 
-    tracker.track(&pig);
-    tracker.track(&pig);
+    tracker.track(&chicken);
+    tracker.track(&chicken);
     assert_eq!(tracker.ids(), [2]);
 
     tracker.untrack(2);
@@ -813,9 +823,8 @@ fn clip_local_aabb_supports_runtime_fluid_heights() {
 fn can_see_sky_requires_full_sky_light_like_vanilla_26_2() {
     init_vanilla_registry();
     init_behaviors();
-    let world_fixture = fresh_test_world("can_see_sky_light");
+    let world_fixture = fresh_loaded_test_world("can_see_sky_light");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let pos = BlockPos::new(8, 65, 8);
 
     // Open sky has full sky light regardless of time of day.
@@ -835,9 +844,8 @@ fn can_see_sky_requires_full_sky_light_like_vanilla_26_2() {
 fn precipitation_sky_exposure_requires_light_and_heightmap_gates() {
     init_vanilla_registry();
     init_behaviors();
-    let world_fixture = fresh_test_world("precipitation_sky_exposure");
+    let world_fixture = fresh_loaded_test_world("precipitation_sky_exposure");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let pos = BlockPos::new(8, 65, 8);
 
     assert!(world.can_see_sky_for_precipitation(pos));
@@ -898,11 +906,10 @@ fn removed_dead_players_continue_ticking_stats() {
     let player = TestPlayerBuilder::new(Arc::clone(world), "Dead", next_entity_id()).build();
     assert!(world.add_player(Arc::clone(&player), ResetReason::InitialJoin));
 
-    player.set_health(0.0);
-    LivingEntity::die(
-        player.as_ref(),
-        &DamageSource::environment(&vanilla_damage_types::GENERIC),
-    );
+    player.living().set_health(0.0);
+    player
+        .living()
+        .die(&DamageSource::environment(&vanilla_damage_types::GENERIC));
     let death_duration = u64::try_from(DEATH_DURATION).expect("death duration is positive");
     for tick in 0..death_duration {
         tick_test_world(world, tick, true);

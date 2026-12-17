@@ -2,13 +2,12 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 use steel_utils::{BlockStateId, Identifier, locks::SyncMutex};
 
+use super::{BlockDefinition, BlockItemDisplay, ClientBlock, PackHeadFallback, PlacingItem};
 use crate::{
     Registry, RegistryEntry, RegistryExt,
     blocks::{Block, BlockRef, StateBooleanData, StateFluidData, state_data::BlockStateData},
     items::{Item, ItemRef},
 };
-
-use super::{BlockDefinition, BlockItemDisplay, ClientBlock, PackHeadFallback, PlacingItem};
 
 type RegistrationHook = Box<dyn FnOnce(&mut Registry) + Send>;
 static REGISTRATION_HOOKS: SyncMutex<Option<Vec<RegistrationHook>>> =
@@ -312,6 +311,7 @@ impl Registry {
             fluid_state: StateFluidData::EMPTY,
             randomly_ticking: StateBooleanData::FALSE,
             light_properties: BlockStateData::Fixed(geometry.get_light_properties(offset)),
+            map_color: material.map_color,
             collision_shape: BlockStateData::Fixed(geometry.get_collision_shape(offset)),
             support_shape: BlockStateData::Fixed(geometry.get_support_shape(offset)),
             outline_shape: BlockStateData::Fixed(geometry.get_outline_shape(offset)),
@@ -319,6 +319,11 @@ impl Registry {
             interaction_shape: BlockStateData::Fixed(geometry.get_interaction_shape(offset)),
             visual_shape: BlockStateData::Fixed(geometry.get_visual_shape(offset)),
             shape_offsets: geometry.shape_offsets,
+            spawn_rule: material.spawn_rule,
+            spawn_signal_source: false,
+            spawn_land_pathfinding: geometry
+                .spawn_land_pathfinding
+                .map(|data| StateBooleanData::new(data.value(offset), &[])),
             id: OnceLock::new(),
         }
     }

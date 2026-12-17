@@ -3,8 +3,6 @@ const TEST_POLICY: EntityPolicy = EntityPolicy {
     minimum_health: 1.0,
     drop_loot: false,
 };
-use super::*;
-use crate::host::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 use steel_core::{
     bootstrap::init_globals,
     entity::{damage::DamageSource, next_entity_id},
@@ -12,6 +10,9 @@ use steel_core::{
 use steel_registry::{
     entity_data::EntityPose, entity_type::EntityTypeRef, vanilla_damage_types, vanilla_entities,
 };
+
+use super::*;
+use crate::host::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
 #[test]
 fn owned_mobs_keep_one_hp_and_can_heal_recall_and_release() -> Result<(), String> {
@@ -48,7 +49,7 @@ fn owned_mobs_keep_one_hp_and_can_heal_recall_and_release() -> Result<(), String
         );
         let living = owned.as_living_entity().ok_or("mob is not living")?;
         assert_eq!(
-            living.get_health(),
+            living.health(),
             1.0,
             "the caller-selected floor must prevent native death processing"
         );
@@ -57,13 +58,13 @@ fn owned_mobs_keep_one_hp_and_can_heal_recall_and_release() -> Result<(), String
         for health in [0.0, -5.0, 0.5] {
             living.set_health(health);
             assert_eq!(
-                living.get_health(),
+                living.health(),
                 1.0,
                 "direct health writes must also honor the floor"
             );
         }
         living.heal(2.0);
-        assert_eq!(living.get_health(), 3.0);
+        assert_eq!(living.health(), 3.0);
         living.set_health(1.0);
         StoredEntities::of(&player)?.return_to_storage(&player, path)?;
         assert_eq!(
@@ -84,7 +85,7 @@ fn owned_mobs_keep_one_hp_and_can_heal_recall_and_release() -> Result<(), String
             released
                 .as_living_entity()
                 .ok_or("mob is not living")?
-                .get_health(),
+                .health(),
             1.0
         );
         released.kill(world);
@@ -92,7 +93,7 @@ fn owned_mobs_keep_one_hp_and_can_heal_recall_and_release() -> Result<(), String
             released
                 .as_living_entity()
                 .ok_or("mob is not living")?
-                .get_health(),
+                .health(),
             0.0,
             "released mobs must return to vanilla mortality"
         );
@@ -122,7 +123,7 @@ fn stored_zero_hp_snapshot_recovers_to_one_hp_without_changing_identity_or_depen
     let original = mob(world, &vanilla_entities::SHEEP)?;
     original.kill(world);
     let living = original.as_living_entity().ok_or("mob is not living")?;
-    assert_eq!(living.get_health(), 0.0);
+    assert_eq!(living.health(), 0.0);
     living.living_base().increment_death_time();
     // Serialize the native dead entity to reproduce snapshots saved by the old ownership rules.
     let snapshot = record::snapshot(&original)?;
@@ -142,7 +143,7 @@ fn stored_zero_hp_snapshot_recovers_to_one_hp_without_changing_identity_or_depen
     )?;
     let living = deployed.as_living_entity().ok_or("mob is not living")?;
     assert_eq!(deployed.uuid(), original.uuid());
-    assert_eq!(living.get_health(), 1.0);
+    assert_eq!(living.health(), 1.0);
     assert_eq!(living.living_base().death_time(), 0);
     assert!(!living.living_base().is_death_processed());
     assert_ne!(deployed.pose(), EntityPose::Dying);
@@ -151,7 +152,7 @@ fn stored_zero_hp_snapshot_recovers_to_one_hp_without_changing_identity_or_depen
         Some(&NbtTag::String("Kept".into()))
     );
     living.heal(2.0);
-    assert_eq!(living.get_health(), 3.0);
+    assert_eq!(living.health(), 3.0);
     StoredEntities::of(&player)?.return_to_storage(&player, path)?;
     let released = StoredEntities::of(&player)?.release(
         &player,
@@ -164,7 +165,7 @@ fn stored_zero_hp_snapshot_recovers_to_one_hp_without_changing_identity_or_depen
         released
             .as_living_entity()
             .ok_or("mob is not living")?
-            .get_health(),
+            .health(),
         3.0
     );
     assert!(ChunkStorage::entity_tree_to_persistent(&released).is_some());
@@ -199,7 +200,7 @@ fn release_recovers_a_stored_zero_hp_entity_without_needing_deployment_first() -
         released
             .as_living_entity()
             .ok_or("mob is not living")?
-            .get_health(),
+            .health(),
         1.0
     );
     assert!(player.data().get(&DataPath::parse(path)?).is_none());
@@ -228,7 +229,7 @@ fn store_applies_the_floor_only_if_the_store_succeeds() -> Result<(), String> {
             .is_err()
     );
     assert_eq!(
-        living.get_health(),
+        living.health(),
         0.5,
         "failed store must not heal an unowned mob"
     );
@@ -240,7 +241,7 @@ fn store_applies_the_floor_only_if_the_store_succeeds() -> Result<(), String> {
         "test:entities/stored/1",
         TEST_POLICY,
     )?;
-    assert_eq!(living.get_health(), 1.0);
+    assert_eq!(living.health(), 1.0);
     assert_eq!(
         player
             .data()
@@ -272,7 +273,7 @@ fn caller_selected_floor_and_default_native_death_are_independent() -> Result<()
         let living = restored
             .as_living_entity()
             .ok_or("sheep should be living")?;
-        assert_eq!(living.get_health(), minimum);
+        assert_eq!(living.health(), minimum);
         assert_eq!(living.living_base().is_death_processed(), minimum == 0.0);
     }
     Ok(())

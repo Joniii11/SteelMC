@@ -25,4 +25,4 @@ check, then commit on your own branch. You are a top-level session: workers cann
 - Report to the user when a milestone lands (what a dependent stream can now use).
 
 ## This stream
-Crates: `world-cloner/` and a new sibling `world-cloner-api/` (same layout and lints as `vault-api`). Can do now: crate scaffold, `config.toml` parsing and validation, `/worldcloner` command tree with permission nodes, tests for config. Blocked until host 005 is merged into the main checkout: everything that calls the host world bindings, and `world-cloner-api` (it uses `Operation` and `WorldSettings`). Record the blocker in `plan.md` and stop at it.
+Crates: `../../extensions/world-cloner` and a new sibling `world-cloner-api/` (same layout and lints as `vault-api`). Can do now: crate scaffold, `config.toml` parsing and validation, `/worldcloner` command tree with permission nodes, tests for config. Blocked until host 005 is merged into the main checkout: everything that calls the host world bindings, and `world-cloner-api` (it uses `Operation` and `WorldSettings`). Record the blocker in `plan.md` and stop at it.

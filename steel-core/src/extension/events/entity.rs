@@ -1,13 +1,15 @@
 //! Entity events.
 
-use crate::server::Server;
-use glam::DVec3;
 use std::sync::Arc;
-use steel_utils::Identifier;
+
+use glam::DVec3;
 use uuid::Uuid;
+
+use steel_utils::Identifier;
 
 use super::Event;
 use crate::entity::Entity;
+use crate::server::Server;
 
 /// Copied identity of an entity involved in an event.
 #[derive(Debug, Clone)]

@@ -1,20 +1,22 @@
 //! Resolve live identities before delegating to native entity mechanics.
 
+use glam::DVec3;
+use stabby::vec::Vec as ApiVec;
+
+use steel_core::extension::events::EntityInfo as NativeEntityInfo;
+use steel_core::{
+    entity::{MobEffectInstance, SharedEntity, damage::DamageSource, prelude::*},
+    world::World,
+};
+use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt};
+use steel_utils::{Identifier, WorldAabb};
+
 use crate::{
     Position,
     effects::Effect,
     events::EntityInfo,
     world_effects::{EntityId, Vitals},
 };
-use glam::DVec3;
-use stabby::vec::Vec as ApiVec;
-use steel_core::extension::events::EntityInfo as NativeEntityInfo;
-use steel_core::{
-    entity::{MobEffectInstance, SharedEntity, damage::DamageSource},
-    world::World,
-};
-use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt};
-use steel_utils::{Identifier, WorldAabb};
 
 pub(crate) fn find(world: &World, id: EntityId) -> Result<SharedEntity, String> {
     world
@@ -58,8 +60,8 @@ pub(crate) fn vitals(world: &World, id: EntityId) -> Result<Vitals, String> {
     let entity = find(world, id)?;
     let living = entity.as_living_entity().ok_or("entity is not living")?;
     Ok(Vitals {
-        health: living.get_health(),
-        maximum: living.get_max_health(),
+        health: living.health(),
+        maximum: living.max_health(),
     })
 }
 pub(crate) fn hurt(

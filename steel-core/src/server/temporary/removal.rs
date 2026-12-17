@@ -1,6 +1,7 @@
 //! Removal of a single runtime world, relocating its players first.
 use super::{Server, State};
 use crate::{
+    chunk_saver::ChunkStorage,
     portal::WorldChangeRequest,
     server::{
         PlayerAdmissionState, WorldEntry,
@@ -184,6 +185,10 @@ impl ServerJob for RemoveWorldJob {
         let id = self.id;
         let key = world.key.clone();
         server.temporary_worlds.cleanup.clone().spawn(async move {
+            if matches!(*world.chunk_map.storage, ChunkStorage::Disk(_)) {
+                let mut saved = 0;
+                world.cleanup(&mut saved).await;
+            }
             world.retire_runtime().await;
             server.world_operations.finish(id, Ok(key));
         });

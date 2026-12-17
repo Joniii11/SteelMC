@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
+
 use steel_utils::Identifier;
 
-use crate::config::{
-    ResolvedWorldsConfig, StorageSelection, WorldStorageConfig, validate_relative_path,
+use crate::{
+    config::{ResolvedWorldsConfig, StorageSelection, WorldStorageConfig, validate_relative_path},
+    world::template::REGION_DIRECTORY,
 };
 
 /// Storage paths and backend for a loaded world.
@@ -16,6 +18,23 @@ pub struct WorldStorageOutput {
     pub storage: WorldStorageConfig,
     /// Directory containing level data, if persistent.
     pub level_data_path: Option<PathBuf>,
+}
+
+impl WorldStorageOutput {
+    /// Region-file storage with level data in `folder`.
+    pub(crate) fn disk(folder: PathBuf) -> Self {
+        Self {
+            storage: WorldStorageConfig::Disk {
+                path: path_to_string(folder.join(REGION_DIRECTORY)),
+            },
+            level_data_path: Some(folder),
+        }
+    }
+}
+
+/// Default folder of world `name` in `domain` under `save_root`.
+pub(crate) fn world_folder(save_root: &Path, domain: &str, name: &str) -> PathBuf {
+    save_root.join(domain).join("worlds").join(name)
 }
 
 struct WorldStorageFactory {
@@ -74,11 +93,7 @@ impl WorldStorageRegistry {
     ) -> Result<FxHashMap<Identifier, WorldStorageOutput>, String> {
         let mut outputs = FxHashMap::default();
         for world in &config.worlds {
-            let path = config
-                .save_path
-                .join(&world.domain)
-                .join("worlds")
-                .join(&world.name);
+            let path = world_folder(&config.save_path, &world.domain, &world.name);
             let output = self
                 .create(&world.storage, &config.save_path, &path)
                 .map_err(|error| format!("failed to create storage for {}: {error}", world.key))?;
@@ -163,12 +178,7 @@ fn create_disk_storage(
         || default_world_path.to_path_buf(),
         |path| save_root.join(path),
     );
-    Ok(WorldStorageOutput {
-        storage: WorldStorageConfig::Disk {
-            path: path_to_string(path.join("region")),
-        },
-        level_data_path: Some(path),
-    })
+    Ok(WorldStorageOutput::disk(path))
 }
 
 fn create_ram_storage(
@@ -190,12 +200,11 @@ fn path_to_string(path: PathBuf) -> String {
 #[cfg(test)]
 mod tests {
     use steel_registry::init_vanilla_registry;
-
-    use crate::config::{DomainConfig, StorageSelection, WorldEntryConfig, WorldsConfig};
-    use crate::worldgen::generator::registry::WorldGeneratorRegistry;
     use steel_utils::Identifier;
 
     use super::WorldStorageRegistry;
+    use crate::config::{DomainConfig, StorageSelection, WorldEntryConfig, WorldsConfig};
+    use crate::worldgen::generator::registry::WorldGeneratorRegistry;
 
     #[test]
     fn domain_storage_accepts_durable_primary_or_entirely_ephemeral_worlds() {

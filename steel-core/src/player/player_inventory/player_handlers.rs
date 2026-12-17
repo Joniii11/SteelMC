@@ -1,20 +1,8 @@
 use std::{f32::consts::TAU, mem, sync::Arc};
 
-use crate::{
-    entity::{ContainerUser, Entity, LivingEntity as _, RemovalReason, entities::ItemEntity},
-    inventory::{
-        click::Click,
-        container::{Container, CraftingContainer, clear_or_count_matching_stack},
-        lock::{ContainerId, ContainerLockGuard, ContainerRef},
-        menu::{
-            Menu,
-            kinds::{INVENTORY_MENU_CONTAINER_ID, InventoryKind},
-        },
-        slots::CraftingHandler,
-    },
-    player::{Player, connection::NetworkConnection as _},
-};
 use glam::DVec3;
+use text_components::TextComponent;
+
 use steel_math::trig;
 use steel_protocol::packets::game::SSeenAdvancement::Opened;
 use steel_protocol::packets::game::{
@@ -35,13 +23,23 @@ use steel_utils::{
     translations,
     types::{GameType, InteractionHand},
 };
-use text_components::TextComponent;
 
 use super::{
     DeferredMenuAction, MenuItemDisposition, MenuOpenContext, MenuRemovalStatus, OpenMenuDispatch,
     OpenMenuUnavailable, PendingMenuOpen, PlayerInventory, Prediction, PreparedMenu,
     TerminalMenuRemoval,
 };
+use crate::entity::entities::ItemEntity;
+use crate::entity::prelude::*;
+use crate::entity::{ContainerUser, Entity, RemovalReason};
+use crate::inventory::click::Click;
+use crate::inventory::container::{Container, CraftingContainer, clear_or_count_matching_stack};
+use crate::inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef};
+use crate::inventory::menu::Menu;
+use crate::inventory::menu::kinds::{INVENTORY_MENU_CONTAINER_ID, InventoryKind};
+use crate::inventory::slots::CraftingHandler;
+use crate::player::Player;
+use crate::player::connection::NetworkConnection as _;
 
 impl Player {
     /// Container ID of the open menu (other than the player's own inventory), if any.
@@ -324,7 +322,7 @@ impl Player {
         packet: &SContainerClick,
         snapshot: impl FnOnce() -> (Option<usize>, ItemStack),
     ) -> bool {
-        if self.game_mode() == GameType::Spectator || self.get_health() <= 0.0 {
+        if self.game_mode() == GameType::Spectator || self.living().health() <= 0.0 {
             return true;
         }
         self.fire_event(
@@ -347,7 +345,7 @@ impl Player {
     }
 
     fn process_container_click(&self, menu: &mut Menu, packet: SContainerClick, cancelled: bool) {
-        if cancelled || self.game_mode() == GameType::Spectator || self.get_health() <= 0.0 {
+        if cancelled || self.game_mode() == GameType::Spectator || self.living().health() <= 0.0 {
             menu.behavior_mut()
                 .send_all_data_to_remote(&self.connection);
             return;
@@ -569,26 +567,32 @@ impl Player {
             });
             return;
         }
-        if self
+        let result = self
             .inventory
             .lock()
-            .try_set_selected_slot_from_packet(packet.slot)
-            .is_err()
-        {
+            .try_set_selected_slot_from_packet(packet.slot);
+        let Ok(changed) = result else {
             log::warn!(
                 "{} tried to set an invalid carried item",
                 self.gameprofile.name()
             );
-        } else {
-            self.reset_last_action_time();
+            return;
+        };
+
+        if changed && self.active_item_use_hand() == Some(InteractionHand::MainHand) {
+            self.stop_using_item();
         }
+        self.reset_last_action_time();
     }
 
     /// Set the selected advancement
     pub fn handle_seen_advancement(&self, packet: SSeenAdvancement) {
         if let Opened(tab_id) = packet {
             REGISTRY.advancements.with_value_by_key(&tab_id, |adv| {
-                self.advancements.lock().set_selected_tab(self, Some(adv));
+                self.session
+                    .advancements
+                    .lock()
+                    .set_selected_tab(self, Some(adv));
             });
         }
     }
@@ -739,6 +743,8 @@ impl Player {
             break;
         }
 
+        menu.kind_mut().start_open(self);
+
         self.send_packet(COpenScreen {
             container_id: i32::from(menu.container_id()),
             menu_type: menu
@@ -816,6 +822,7 @@ impl Player {
     ) -> MenuRemovalStatus {
         let menu = {
             let mut open_menu = self.open_menu.lock();
+            open_menu.pending_open = None;
             if let Some(terminal_removal) = open_menu.terminal_removal.as_mut() {
                 terminal_removal.disposition = terminal_removal.disposition.combine(disposition);
                 return MenuRemovalStatus::Pending;
@@ -904,6 +911,7 @@ impl Player {
         let expected = target.as_ref().map(ContainerRef::container_id);
         let menu = {
             let mut open_menu = self.open_menu.lock();
+            open_menu.pending_open = None;
             if open_menu.terminal_removal.is_some() {
                 return false;
             }
@@ -1196,7 +1204,7 @@ impl Player {
         let pos = self.position();
         let (yaw, pitch) = self.rotation();
 
-        let spawn_y = self.get_eye_y() - 0.3;
+        let spawn_y = self.eye_y() - 0.3;
 
         let velocity = if throw_randomly {
             let power = rand::random_range(0.0..0.5);
@@ -1250,7 +1258,7 @@ impl Player {
     /// Returns false if the player is dead, removed, or has a flag preventing item drops.
     #[must_use]
     pub fn can_drop_items(&self) -> bool {
-        Entity::is_alive(self)
+        self.is_alive()
     }
 
     /// Returns whether items from a closing menu (crafting grid, anvil inputs,
@@ -1278,7 +1286,8 @@ impl Player {
     fn default_menu_item_disposition(&self) -> MenuItemDisposition {
         let removed_outside_world_change =
             self.is_removed() && self.removal_reason() != Some(RemovalReason::ChangedWorld);
-        if removed_outside_world_change || self.connection.closed() || self.get_health() <= 0.0 {
+        if removed_outside_world_change || self.connection.closed() || self.living().health() <= 0.0
+        {
             MenuItemDisposition::Drop
         } else {
             MenuItemDisposition::ReturnToInventory

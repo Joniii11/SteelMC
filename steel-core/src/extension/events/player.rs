@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use glam::DVec3;
-use steel_utils::Identifier;
 use text_components::TextComponent;
 use uuid::Uuid;
+
+use steel_utils::Identifier;
 
 use super::Event;
 use crate::{player::Player, world::World};
@@ -404,15 +405,17 @@ impl Event for FoodLevelChangeEvent {
 }
 #[cfg(test)]
 mod death_drop_tests {
+    use std::sync::Arc;
+
+    use steel_registry::{
+        init_vanilla_registry, item_stack::ItemStack, vanilla_damage_types,
+        vanilla_game_rules::KEEP_INVENTORY, vanilla_items,
+    };
+
     use super::{DeathOptions, PlayerDeathEvent};
     use crate::{
         inventory::container::Container,
         test_support::{TestPlayerBuilder, fresh_test_world},
-    };
-    use std::sync::Arc;
-    use steel_registry::{
-        init_vanilla_registry, item_stack::ItemStack, vanilla_damage_types,
-        vanilla_game_rules::KEEP_INVENTORY, vanilla_items,
     };
 
     #[test]

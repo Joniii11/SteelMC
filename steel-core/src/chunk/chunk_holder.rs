@@ -1,24 +1,27 @@
 //! `ChunkHolder` manages chunk state and asynchronous generation tasks.
-use futures::Future;
-use rustc_hash::FxHashSet;
 use std::fmt::Debug;
-use std::mem;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
-use steel_utils::{BlockPos, ChunkPos, PackedSectionBlockPos, SectionPos, locks::SyncMutex};
+#[cfg(feature = "slow_chunk_gen")]
+use std::time::Duration;
+use std::{io, mem};
+
+use futures::Future;
+use rustc_hash::FxHashSet;
 use tokio::sync::{Notify, oneshot};
 #[cfg(feature = "slow_chunk_gen")]
 use tokio::time::sleep;
 
-#[cfg(feature = "slow_chunk_gen")]
-use std::time::Duration;
+use steel_utils::{BlockPos, ChunkPos, PackedSectionBlockPos, SectionPos, locks::SyncMutex};
 
 /// When `true`, each chunk generation stage sleeps 200 ms after completing.
 /// Set by the spawn progress display to make the terminal grid visible.
 #[cfg(feature = "slow_chunk_gen")]
 pub static SLOW_CHUNK_GEN: AtomicBool = AtomicBool::new(false);
 
-use crate::chunk::chunk_generation_task::{NeighborReady, StaticCache2D};
+use crate::chunk::chunk_generation_task::{
+    ChunkHolderCache, ChunkStepError, GenerationTaskBatch, NeighborReady,
+};
 use crate::chunk::chunk_ticket_manager::{
     ChunkTicketLevel, generation_status, is_entity_ticking, is_full,
 };
@@ -151,9 +154,14 @@ impl ChangedLightSections {
 pub struct ChunkHolder {
     data: OnceLock<Chunk>,
     published_status: AtomicU8,
+    /// Saved status of a chunk loaded from storage. Loading steps up to it reuse the saved data
+    /// instead of generating, even while the chunk is published below it.
+    loaded_status: OnceLock<ChunkStatus>,
     status_changed: Notify,
-    generation_task: SyncMutex<Option<Arc<ChunkGenerationTask>>>,
+    generation_task: SyncMutex<GenerationTaskState>,
     generation_task_target: AtomicU8,
+    /// The last storage failure on this holder, shared by tasks waiting for the Empty step.
+    storage_load_error: SyncMutex<Option<Arc<io::Error>>>,
     pos: ChunkPos,
     /// The current loading ticket level of the chunk.
     load_level: AtomicU8,
@@ -192,6 +200,13 @@ pub struct ChunkHolder {
     changed_light_sections: SyncMutex<ChangedLightSectionSets>,
 }
 
+#[derive(Default)]
+struct GenerationTaskState {
+    current: Option<Arc<ChunkGenerationTask>>,
+    /// A failure on this chunk or a dependency, retained for requests polling after the task exits.
+    load_error: Option<Arc<io::Error>>,
+}
+
 struct StatusWorkClaim {
     holder: Arc<ChunkHolder>,
     status: ChunkStatus,
@@ -211,6 +226,12 @@ impl Drop for StatusWorkClaim {
 
 pub(crate) struct ChunkSaveDependency {
     holder: Arc<ChunkHolder>,
+}
+
+impl ChunkSaveDependency {
+    pub(crate) const fn holder(&self) -> &Arc<ChunkHolder> {
+        &self.holder
+    }
 }
 
 impl Drop for ChunkSaveDependency {
@@ -305,9 +326,11 @@ impl ChunkHolder {
         Self {
             data: OnceLock::new(),
             published_status: AtomicU8::new(UNPUBLISHED_STATUS),
+            loaded_status: OnceLock::new(),
             status_changed: Notify::new(),
-            generation_task: SyncMutex::new(None),
+            generation_task: SyncMutex::new(GenerationTaskState::default()),
             generation_task_target: AtomicU8::new(STATUS_NONE),
+            storage_load_error: SyncMutex::new(None),
             pos,
             load_level: AtomicU8::new(load_level.raw()),
             simulation_level: AtomicU8::new(optional_ticket_level_raw(simulation_level)),
@@ -377,8 +400,12 @@ impl ChunkHolder {
     pub fn update_highest_allowed_status(&self, ticket_level: Option<ChunkTicketLevel>) {
         let new_status =
             generation_status(ticket_level).map_or(STATUS_NONE, |s| s.get_index() as u8);
-        self.highest_allowed_status
-            .store(new_status, Ordering::Release);
+        let previous = self
+            .highest_allowed_status
+            .swap(new_status, Ordering::Release);
+        if previous != new_status {
+            self.status_changed.notify_waiters();
+        }
     }
 
     /// Records a block change at the given position.
@@ -600,7 +627,7 @@ impl ChunkHolder {
     pub(crate) fn schedule_chunk_generation_task_b(
         &self,
         status: ChunkStatus,
-        chunk_map: &Arc<ChunkMap>,
+        holders: &mut GenerationTaskBatch<'_>,
     ) -> bool {
         if self.is_status_disallowed(status) {
             return false;
@@ -619,6 +646,7 @@ impl ChunkHolder {
         let task = self.generation_task.lock();
 
         if task
+            .current
             .as_ref()
             .is_some_and(|task| status <= task.target_status)
         {
@@ -626,26 +654,27 @@ impl ChunkHolder {
         }
 
         drop(task);
-        self.reschedule_chunk_task_b(status, chunk_map);
+        self.reschedule_chunk_task_b(status, holders);
         true
     }
 
     /// Reschedules the chunk task to the given status.
     #[inline]
-    pub(crate) fn reschedule_chunk_task_b(&self, status: ChunkStatus, chunk_map: &Arc<ChunkMap>) {
-        let new_task = chunk_map.schedule_generation_task_b(status, self.pos);
-        let mut old_task_guard = self.generation_task.lock();
+    fn reschedule_chunk_task_b(&self, status: ChunkStatus, holders: &mut GenerationTaskBatch<'_>) {
+        let mut state = self.generation_task.lock();
+        let new_task = holders
+            .chunk_map
+            .schedule_generation_task_b(status, self.pos, holders);
 
-        let old_task = old_task_guard.replace(new_task);
+        let old_task = state.current.replace(new_task);
+        state.load_error = None;
         self.generation_task_target
             .store(status.get_index() as u8, Ordering::Release);
-        drop(old_task_guard);
+        drop(state);
 
         if let Some(old_task) = old_task {
             old_task.cancel();
         }
-
-        chunk_map.notify_generation_refill();
     }
 
     /// Gets access to the chunk if it has reached the given status.
@@ -683,6 +712,26 @@ impl ChunkHolder {
         }
     }
 
+    /// Waits for publication, a load failure, or loss of the requested status.
+    pub(crate) async fn await_chunk_or_load_error(
+        &self,
+        status: ChunkStatus,
+    ) -> io::Result<Option<&Chunk>> {
+        loop {
+            let changed = self.status_changed.notified();
+            if let Some(chunk) = self.try_chunk(status) {
+                return Ok(Some(chunk));
+            }
+            if self.is_status_disallowed(status) {
+                return Ok(None);
+            }
+            if let Some(error) = self.generation_load_error() {
+                return Err(io::Error::new(error.kind(), error));
+            }
+            changed.await;
+        }
+    }
+
     /// Waits until the chunk has reached the given status without reading chunk data.
     pub async fn await_chunk_status(&self, status: ChunkStatus) -> Option<ChunkStatus> {
         loop {
@@ -700,16 +749,26 @@ impl ChunkHolder {
         }
     }
 
-    async fn await_claimed_chunk_status(&self, status: ChunkStatus) -> Option<ChunkStatus> {
+    async fn await_claimed_chunk_status(&self, status: ChunkStatus) -> Result<(), ChunkStepError> {
         loop {
             let notified = self.status_changed.notified();
-            let published = self.published_status();
-            if published.is_some_and(|current| status <= current) {
-                return published;
+            if self
+                .published_status()
+                .is_some_and(|current| status <= current)
+            {
+                return Ok(());
             }
 
-            if self.is_status_disallowed(status) || !self.status_work_covers(status) {
-                return None;
+            if self.is_status_disallowed(status) {
+                return Err(ChunkStepError::Unavailable);
+            }
+            if !self.status_work_covers(status) {
+                if status == ChunkStatus::Empty
+                    && let Some(error) = self.storage_load_error.lock().as_ref()
+                {
+                    return Err(ChunkStepError::Load(Arc::clone(error)));
+                }
+                return Err(ChunkStepError::Unavailable);
             }
 
             notified.await;
@@ -719,6 +778,14 @@ impl ChunkHolder {
     /// Gets the published status of the chunk.
     pub fn published_status(&self) -> Option<ChunkStatus> {
         decoded_published_status(self.published_status.load(Ordering::Acquire))
+    }
+
+    /// Vanilla `getPersistedStatus`: the highest status the chunk's data has reached, which for a
+    /// loaded chunk includes its saved status while loading steps below it are still running.
+    #[must_use]
+    pub fn persisted_status(&self) -> Option<ChunkStatus> {
+        self.published_status()
+            .max(self.loaded_status.get().copied())
     }
 
     /// Returns whether vanilla timed tickets may age for this chunk.
@@ -796,10 +863,9 @@ impl ChunkHolder {
     /// Applies a step to the chunk.
     ///
     /// Cancellation is handled structurally by the owning generation task: its
-    /// `run` loop races the whole `join_all` of dependency-wait futures against
+    /// `run` loop races the dependency-wait futures against
     /// its cancel token and drops them on cancellation, so the returned futures
-    /// don't each re-check it. A failed dependency surfaces as
-    /// `await_chunk_status` returning `None`.
+    /// don't each re-check it.
     ///
     /// # Panics
     /// Panics if the target status is not Empty and has no parent, or if the
@@ -808,7 +874,7 @@ impl ChunkHolder {
         self: &Arc<Self>,
         step: &'static ChunkStep,
         chunk_map: &Arc<ChunkMap>,
-        cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: &Arc<ChunkHolderCache>,
         thread_pool: Arc<rayon::ThreadPool>,
     ) -> Option<NeighborReady> {
         let target_status = step.target_status;
@@ -854,20 +920,22 @@ impl ChunkHolder {
         holder: Arc<Self>,
         step: &'static ChunkStep,
         chunk_map: Arc<ChunkMap>,
-        cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: Arc<ChunkHolderCache>,
         thread_pool: Arc<rayon::ThreadPool>,
         light_work_window_gate: Arc<LightWorkWindowGate>,
     ) -> NeighborReady {
         Box::pin(async move {
             let light_work_window_reservation =
                 light_work_window_gate.reserve_centered(holder.pos).await;
-            let ready = holder.apply_step_with_light_work_window_reservation(
-                step,
-                &chunk_map,
-                &cache,
-                thread_pool,
-                Some(light_work_window_reservation),
-            )?;
+            let ready = holder
+                .apply_step_with_light_work_window_reservation(
+                    step,
+                    &chunk_map,
+                    &cache,
+                    thread_pool,
+                    Some(light_work_window_reservation),
+                )
+                .ok_or(ChunkStepError::Unavailable)?;
             ready.await
         })
     }
@@ -876,7 +944,7 @@ impl ChunkHolder {
         self: &Arc<Self>,
         step: &'static ChunkStep,
         chunk_map: &Arc<ChunkMap>,
-        cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: &Arc<ChunkHolderCache>,
         thread_pool: Arc<rayon::ThreadPool>,
         light_work_window_reservation: Option<LightWorkWindowReservation>,
     ) -> Option<NeighborReady> {
@@ -891,15 +959,10 @@ impl ChunkHolder {
 
         let Some(status_claim) = self.claim_status_work(target_status) else {
             // Another task is already generating this chunk to `target_status`;
-            // just wait for it. Parent cancellation is handled by the owning
-            // task's run loop dropping this future; a failed dependency returns
-            // `None` from `await_claimed_chunk_status`.
+            // Wait for its status publication or its claim to end.
             let self_clone = Arc::clone(self);
             return Some(Box::pin(async move {
-                self_clone
-                    .await_claimed_chunk_status(target_status)
-                    .await
-                    .map(|_| ())
+                self_clone.await_claimed_chunk_status(target_status).await
             }));
         };
 
@@ -924,11 +987,12 @@ impl ChunkHolder {
                     thread_pool,
                     light_work_window_reservation,
                 )
-                .await
+                .await;
+                Ok(())
             };
 
             #[cfg(feature = "slow_chunk_gen")]
-            if result.is_some() && SLOW_CHUNK_GEN.load(Ordering::Relaxed) {
+            if result.is_ok() && SLOW_CHUNK_GEN.load(Ordering::Relaxed) {
                 sleep(Duration::from_millis(200)).await;
             }
 
@@ -940,7 +1004,7 @@ impl ChunkHolder {
                 Ok(result) => result,
                 Err(e) => {
                     log::error!("Chunk generation task panicked: {e}");
-                    None
+                    Err(ChunkStepError::Unavailable)
                 }
             }
         }))
@@ -950,10 +1014,10 @@ impl ChunkHolder {
         holder: Arc<Self>,
         step: &'static ChunkStep,
         context: Arc<WorldGenContext>,
-        cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: Arc<ChunkHolderCache>,
         storage: Arc<ChunkStorage>,
         thread_pool: Arc<rayon::ThreadPool>,
-    ) -> Option<()> {
+    ) -> Result<(), ChunkStepError> {
         let target_status = step.target_status;
         let chunk_exists = match storage.acquire_chunk(holder.pos).await {
             Ok(chunk_exists) => chunk_exists,
@@ -962,7 +1026,7 @@ impl ChunkHolder {
                     chunk = ?holder.pos,
                     "Failed to acquire chunk storage before load/generation: {error}",
                 );
-                return None;
+                return Err(holder.record_storage_load_error(error));
             }
         };
 
@@ -986,23 +1050,20 @@ impl ChunkHolder {
                     "Failed to release canceled chunk storage task: {error}",
                 );
             }
-            return None;
+            return Err(ChunkStepError::Unavailable);
         }
 
-        if chunk_exists {
-            match Self::apply_existing_empty_step(
+        if chunk_exists
+            && Self::apply_existing_empty_step(
                 &holder,
                 target_status,
                 &context,
                 &storage,
                 &thread_pool,
             )
-            .await
-            {
-                Some(true) => return Some(()),
-                Some(false) => {}
-                None => return None,
-            }
+            .await?
+        {
+            return Ok(());
         }
 
         if holder.is_status_disallowed(target_status) {
@@ -1025,7 +1086,7 @@ impl ChunkHolder {
                     "Failed to release canceled chunk storage task: {error}",
                 );
             }
-            return None;
+            return Err(ChunkStepError::Unavailable);
         }
 
         let holder_for_notify = Arc::clone(&holder);
@@ -1035,7 +1096,13 @@ impl ChunkHolder {
         if target_status == ChunkStatus::Empty {
             world.on_entity_chunk_loaded(holder_for_notify.pos);
         }
-        Some(())
+        Ok(())
+    }
+
+    fn record_storage_load_error(&self, error: io::Error) -> ChunkStepError {
+        let error = Arc::new(error);
+        *self.storage_load_error.lock() = Some(Arc::clone(&error));
+        ChunkStepError::Load(error)
     }
 
     async fn apply_existing_empty_step(
@@ -1044,7 +1111,7 @@ impl ChunkHolder {
         context: &Arc<WorldGenContext>,
         storage: &Arc<ChunkStorage>,
         thread_pool: &rayon::ThreadPool,
-    ) -> Option<bool> {
+    ) -> Result<bool, ChunkStepError> {
         let loaded = match storage
             .load_chunk(
                 holder.pos,
@@ -1061,7 +1128,7 @@ impl ChunkHolder {
                     chunk = ?holder.pos,
                     "Chunk storage entry disappeared or was discarded as corrupt; regenerating it",
                 );
-                return Some(false);
+                return Ok(false);
             }
             Err(error) => {
                 tracing::error!(
@@ -1074,7 +1141,7 @@ impl ChunkHolder {
                         "Failed to release chunk storage after load failure: {release_error}",
                     );
                 }
-                return None;
+                return Err(holder.record_storage_load_error(error));
             }
         };
 
@@ -1101,10 +1168,21 @@ impl ChunkHolder {
                     "Failed to release canceled chunk storage load: {error}",
                 );
             }
-            return None;
+            return Err(ChunkStepError::Unavailable);
         }
 
-        holder.store_and_publish_chunk_status(loaded.chunk, loaded_status);
+        // Vanilla runs every loading step up to the saved status. Steel publishes a loaded chunk
+        // at its saved status, except one whose light is not correct: it is published before
+        // `InitializeLight` so the loading `Light` step relights it.
+        let relight = (ChunkStatus::Light..ChunkStatus::Full).contains(&loaded_status)
+            && !loaded.chunk.light.read().correct;
+        let published_status = if relight {
+            ChunkStatus::Features
+        } else {
+            loaded_status
+        };
+        let _ = holder.loaded_status.set(loaded_status);
+        holder.store_and_publish_chunk_status(loaded.chunk, published_status);
         let world = context.world();
         world.on_entity_chunk_loaded(holder.pos);
         world.update_entity_chunk_visibility(holder.pos, holder.entity_visibility());
@@ -1118,17 +1196,17 @@ impl ChunkHolder {
         if loaded_status == ChunkStatus::Full {
             holder.publish_full();
         }
-        Some(true)
+        Ok(true)
     }
 
     async fn apply_generated_step(
         holder: Arc<Self>,
         step: &'static ChunkStep,
         context: Arc<WorldGenContext>,
-        cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: Arc<ChunkHolderCache>,
         thread_pool: Arc<rayon::ThreadPool>,
         light_work_window_reservation: Option<LightWorkWindowReservation>,
-    ) -> Option<()> {
+    ) {
         let target_status = step.target_status;
         let Some(parent_status) = target_status.parent() else {
             panic!("Target status must have parent if not Empty");
@@ -1143,14 +1221,13 @@ impl ChunkHolder {
         Self::run_step_task(thread_pool, step, context, cache, holder).await;
         holder_for_notify.finish_generation_status(target_status);
         drop(light_work_window_reservation);
-        Some(())
     }
 
     async fn run_step_task(
         thread_pool: Arc<rayon::ThreadPool>,
         step: &'static ChunkStep,
         context: Arc<WorldGenContext>,
-        cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: Arc<ChunkHolderCache>,
         holder: Arc<Self>,
     ) {
         let task = step.task;
@@ -1262,28 +1339,13 @@ impl ChunkHolder {
 
     /// Runs Full-load post-processing and returns the number of packed positions attempted.
     pub(crate) fn post_process_generation(&self) -> Result<usize, PostProcessGenerationError> {
-        let postprocessing = {
-            let Some(full) = self.try_full_chunk() else {
-                return Err(PostProcessGenerationError::ChunkNotFull);
-            };
-            let world = full
-                .get_level()
-                .ok_or(PostProcessGenerationError::WorldUnavailable)?;
-            full.take_postprocessing()
-                .map(|postprocessing| (world, full.common().pos, full.min_y(), postprocessing))
-        };
-
-        let post_process_position_count =
-            if let Some((world, pos, min_y, postprocessing)) = postprocessing {
-                let position_count = postprocessing.iter().map(Vec::len).sum();
-                FullChunkRef::post_process_generation(&world, pos, min_y, postprocessing);
-                position_count
-            } else {
-                0
-            };
         let Some(full) = self.try_full_chunk() else {
             return Err(PostProcessGenerationError::ChunkNotFull);
         };
+        let world = full
+            .get_level()
+            .ok_or(PostProcessGenerationError::WorldUnavailable)?;
+        let post_process_position_count = full.post_process_generation(&world);
         full.promote_pending_block_entities();
         Ok(post_process_position_count)
     }
@@ -1413,22 +1475,48 @@ impl ChunkHolder {
 
     /// Cancels the current generation task.
     pub fn cancel_generation_task(&self) {
-        let mut task_guard = self.generation_task.lock();
+        let mut state = self.generation_task.lock();
         self.generation_task_target
             .store(STATUS_NONE, Ordering::Release);
-        if let Some(task) = task_guard.take() {
+        if let Some(task) = state.current.take() {
             task.cancel();
         }
+        state.load_error = None;
+    }
+
+    pub(crate) fn record_generation_load_error(
+        &self,
+        task: &Arc<ChunkGenerationTask>,
+        error: Arc<io::Error>,
+    ) {
+        let mut state = self.generation_task.lock();
+        if state
+            .current
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, task))
+        {
+            state.load_error = Some(error);
+            self.status_changed.notify_waiters();
+        }
+    }
+
+    pub(crate) fn generation_load_error(&self) -> Option<Arc<io::Error>> {
+        self.generation_task
+            .lock()
+            .load_error
+            .as_ref()
+            .map(Arc::clone)
     }
 
     /// Clears the current generation task if it is still the supplied task.
     pub(crate) fn clear_generation_task_if_current(&self, task: &Arc<ChunkGenerationTask>) {
-        let mut task_guard = self.generation_task.lock();
-        if task_guard
+        let mut state = self.generation_task.lock();
+        if state
+            .current
             .as_ref()
             .is_some_and(|current_task| Arc::ptr_eq(current_task, task))
         {
-            task_guard.take();
+            state.current.take();
             self.generation_task_target
                 .store(STATUS_NONE, Ordering::Release);
         }
@@ -1449,16 +1537,18 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::{task::Poll, time::Duration as TestDuration};
+
     use tokio::time::sleep as test_sleep;
 
+    use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
+
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::chunk::Chunk;
     use crate::chunk::section::{ChunkSection, Sections};
     use crate::test_support::fresh_test_world;
     use crate::world::tick_scheduler::TickPriority;
-    use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
 
     fn init_chunk_test_registry() {
         init_vanilla_registry();
@@ -1758,7 +1848,7 @@ mod tests {
 
         drop(claim);
 
-        assert!(waiter.await.is_none());
+        assert!(matches!(waiter.await, Err(ChunkStepError::Unavailable)));
     }
 
     #[test]

@@ -9,8 +9,9 @@
 //!
 //! Sounds accept any sound event key, including resource-pack sounds.
 
-use crate::Position;
 use stabby::string::String as ApiString;
+
+use crate::Position;
 
 /// One particle burst.
 #[stabby::stabby]
@@ -184,14 +185,14 @@ impl Effect {
 #[stabby::host_api]
 /// Effect bindings on `World` and `Server`.
 pub mod api {
-    use super::{Effect, Particle, SoundCategory};
-    use crate::{ApiResult, PlayerId, Position, Server, World};
     use stabby::str::Str;
     #[cfg(feature = "host")]
     use stabby::string::String as ApiString;
 
+    use super::{Effect, Particle, SoundCategory};
     #[cfg(feature = "host")]
     use crate::host::effects as host;
+    use crate::{ApiResult, PlayerId, Position, Server, World};
 
     impl<'a> World<'a> {
         /// Sends a particle burst to nearby players; returns how many received it.

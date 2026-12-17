@@ -4,8 +4,8 @@ pub mod api {
     #[cfg(feature = "host")]
     use crate::host::{holograms, runtime as host};
     use crate::runtime::{
-        Billboard, BotInput, CloneSettings, CloneTarget, GameMode, HologramId, Operation,
-        OperationStatus, PlayerId, PlayerInfo, Position, TemplateStatus, WorldSettings,
+        Billboard, BotInput, CloneSettings, CloneStorage, CloneTarget, GameMode, HologramId,
+        Operation, OperationStatus, PlayerId, PlayerInfo, Position, TemplateStatus, WorldSettings,
     };
     use crate::{ApiResult, BlockPos, BlockState, Hooks};
     #[cfg(feature = "host")]
@@ -127,14 +127,16 @@ pub mod api {
             host::world_template_status(self.host(), key.as_str())
                 .map_or_else(StableOption::None, StableOption::Some)
         }
-        /// Starts a RAM-only copy of template `template` under `key`. It owns its clock, starts
-        /// at game time 0 and has no entities. The operation's value is the world key.
+        /// Starts a copy of template `template` under `key`, kept in `storage`. It owns its
+        /// clock, starts at game time 0 and has no entities. The operation's value is the world
+        /// key.
         pub fn clone_world(
             &self,
             template: Str<'_>,
             key: Str<'_>,
             target: CloneTarget,
             settings: CloneSettings,
+            storage: CloneStorage,
         ) -> ApiResult<Operation> {
             host::clone_world(
                 self.host(),
@@ -142,6 +144,7 @@ pub mod api {
                 key.as_str(),
                 target,
                 settings,
+                storage,
             )
             .map_err(ApiString::from)
             .into()

@@ -19,9 +19,9 @@
 mod handlers;
 pub mod more;
 
-use crate::{BlockPos, PlayerId, Position};
 use stabby::string::String as ApiString;
 
+use crate::{BlockPos, PlayerId, Position};
 pub use api::{
     BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, ChatEvent, CommandEvent, DamageEvent,
     DeathEvent, InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent, TeleportEvent,
@@ -227,10 +227,13 @@ pub struct EntityInfo {
 #[stabby::host_api]
 /// Event handles and subscriptions.
 pub mod api {
-    use super::{EntityInfo, EventPriority, Face, Hand, InteractAction, Location};
-    use crate::{BlockPos, BlockState, Hooks, PlayerId, Position, Server, World, players::Uuid};
+    use stabby::vec::Vec as ApiVec;
     use stabby::{option::Option as StableOption, str::Str, string::String as ApiString};
 
+    #[cfg(feature = "host")]
+    use steel_core::entity::Entity;
+
+    use super::{EntityInfo, EventPriority, Face, Hand, InteractAction, Location};
     #[cfg(feature = "host")]
     use crate::host::events::{
         self as host, BreakAccess, BucketEmptyAccess, ChatAccess, CommandAccess, DamageAccess,
@@ -238,9 +241,7 @@ pub mod api {
         QuitAccess, TeleportAccess,
     };
     use crate::{ApiResult, block_behavior::types::ItemStack};
-    use stabby::vec::Vec as ApiVec;
-    #[cfg(feature = "host")]
-    use steel_core::entity::Entity;
+    use crate::{BlockPos, BlockState, Hooks, PlayerId, Position, Server, World, players::Uuid};
 
     /// A connecting player, before admission.
     #[opaque]

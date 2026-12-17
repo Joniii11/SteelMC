@@ -323,7 +323,7 @@ contract::block_behavior_contract! {
         state: core_types::BlockStateId => BlockState,
         world: &core_types::Arc<core_types::World> => World<'_>,
         hit: &core_types::ClipHitResult => ClipHit<'_>,
-        projectile: &dyn core_types::Projectile => Projectile<'_>,
+        projectile: &core_types::Projectile<'_> => Projectile<'_>,
     );
     fn default_entity_inside(
         state: core_types::BlockStateId => BlockState,
@@ -406,6 +406,9 @@ contract::block_behavior_contract! {
         state: core_types::BlockStateId => BlockState,
     ) -> Option<core_types::DyeColor> => StableOption<DyeColor>;
     #[must_use]
+    fn banner_color(
+    ) -> Option<core_types::DyeColor> => StableOption<DyeColor>;
+    #[must_use]
     fn get_block_entity_ticker(
         world: &core_types::Arc<core_types::World> => World<'_>,
         state: core_types::BlockStateId => BlockState,
@@ -435,7 +438,7 @@ contract::block_behavior_contract! {
         world: &core_types::World => WorldRef<'_>,
         pos: core_types::BlockPos => BlockPos,
         direction: core_types::Direction => Direction,
-    ) -> i32 => i32;
+    ) -> core_types::OperationResult<i32> => AnalogSignal;
     #[must_use]
     fn is_liquid_container(
         state: core_types::BlockStateId => BlockState,

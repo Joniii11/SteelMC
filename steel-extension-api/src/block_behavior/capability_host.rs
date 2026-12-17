@@ -1,4 +1,6 @@
 //! Concrete host adapters for ABI-safe extension capabilities.
+use steel_utils::locks::SyncMutex;
+
 use super::{
     capabilities::{
         BonemealableDyn, DynBonemealable, DynFallable, DynGrowingPlantHeadBehavior,
@@ -10,7 +12,6 @@ use super::{
     types::{FallingBlockEntityRef, LevelReader, Random, SharedFallingBlockEntity},
 };
 use crate::{BlockPos, BlockState, World};
-use steel_utils::locks::SyncMutex;
 pub(super) mod bonemealable {
     use super::{
         BlockPos, BlockState, BonemealableDyn, DynBonemealable, LevelReader, Random,
@@ -159,7 +160,7 @@ pub(super) mod fallable {
         }
         fn get_fall_damage_source(
             &self,
-            entity: &core_types::Arc<core_types::FallingBlockEntity>,
+            entity: &core_types::Arc<dyn core_types::Entity>,
         ) -> core_types::DamageSource {
             let result = self
                 .0

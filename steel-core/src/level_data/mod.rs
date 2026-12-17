@@ -14,12 +14,13 @@ use std::{
 
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use tokio::fs;
+
 use steel_math::{DEGREE_90, wrap_degrees};
 use steel_registry::REGISTRY;
 use steel_registry::game_rules::GameRuleValues;
 use steel_utils::types::Difficulty;
 use steel_utils::{BlockPos, GlobalPos, Identifier};
-use tokio::fs;
 
 use crate::world::{MAX_SIZE, clock::WorldClockManager};
 
@@ -416,6 +417,27 @@ impl LevelData {
     }
 }
 
+/// Serialized level data ready to write to its `level.toml`.
+pub struct LevelDataSnapshot {
+    path: PathBuf,
+    content: String,
+}
+
+impl LevelDataSnapshot {
+    /// Writes the snapshot to disk.
+    ///
+    /// # Errors
+    /// Returns an error when the file or its parent directory cannot be written.
+    pub async fn write(self) -> io::Result<()> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent).await?;
+        }
+        fs::write(&self.path, self.content).await?;
+        log::debug!("Saved level data to {}", self.path.display());
+        Ok(())
+    }
+}
+
 /// Manages level data persistence for a world.
 pub struct LevelDataManager {
     /// Path to the level.toml file.
@@ -567,17 +589,25 @@ impl LevelDataManager {
 
     /// Saves the level data to disk if it has been modified.
     pub async fn save(&mut self) -> io::Result<()> {
-        if !self.dirty {
-            return Ok(());
+        match self.take_save_snapshot()? {
+            Some(snapshot) => snapshot.write().await,
+            None => Ok(()),
         }
+    }
 
-        let Some(world_path) = &self.path else {
-            self.dirty = false;
-            return Ok(());
-        };
-        if let Some(parent) = world_path.parent() {
-            fs::create_dir_all(parent).await?;
+    /// Serializes dirty level data and clears the dirty flag, so the write can run without
+    /// holding a lock on this manager. Returns `None` when nothing needs writing.
+    ///
+    /// # Errors
+    /// Returns an error when the data cannot be serialized.
+    pub fn take_save_snapshot(&mut self) -> io::Result<Option<LevelDataSnapshot>> {
+        if !self.dirty {
+            return Ok(None);
         }
+        let Some(path) = self.path.clone() else {
+            self.dirty = false;
+            return Ok(None);
+        };
 
         self.data.game_time = self.primary_game_time.as_ref().map(|clock| clock.ticks());
 
@@ -586,11 +616,8 @@ impl LevelDataManager {
 
         let content = toml::to_string_pretty(&self.data)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        fs::write(world_path, content).await?;
         self.dirty = false;
-
-        log::debug!("Saved level data to {}", world_path.display());
-        Ok(())
+        Ok(Some(LevelDataSnapshot { path, content }))
     }
 
     /// Gets the seed.
@@ -693,13 +720,15 @@ impl LevelDataManager {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::{
         env, fs as std_fs,
         path::PathBuf,
         process,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    use toml::map::Map;
+
     use steel_registry::{
         init_vanilla_registry,
         vanilla_game_rules::{KEEP_INVENTORY, RANDOM_TICK_SPEED},
@@ -708,7 +737,8 @@ mod tests {
     use steel_worldgen::density_functions::{
         nether::NetherNoiseSettings, overworld::OverworldNoiseSettings,
     };
-    use toml::map::Map;
+
+    use super::*;
 
     pub(super) fn settings(dimension_type: &str, height: i32) -> WorldGenerationSettings {
         let mut config = Map::new();

@@ -4,8 +4,9 @@
 //! [`Server::with_world`] borrows a loaded world for the duration of a closure, so scheduled
 //! tasks and commands can act on worlds other than the one their callback received.
 
-use crate::{Server, World};
 use core::ptr;
+
+use crate::{Server, World};
 
 /// A live request for full chunks. Dropping it releases its loading tickets.
 #[stabby::stabby]
@@ -90,17 +91,17 @@ pub enum Weather {
 #[stabby::host_api]
 /// World, entity and messaging bindings.
 pub mod api {
-    use super::{ChunkLease, StoredStack, Weather};
-    use crate::{
-        ApiResult, BlockPos, PlayerId, Position, Server, World, block_behavior::types::ItemStack,
-        items::ItemSpec,
-    };
     #[cfg(feature = "host")]
     use stabby::string::String as ApiString;
     use stabby::{str::Str, vec::Vec as ApiVec};
 
+    use super::{ChunkLease, StoredStack, Weather};
     #[cfg(feature = "host")]
     use crate::host::worlds as host;
+    use crate::{
+        ApiResult, BlockPos, PlayerId, Position, Server, World, block_behavior::types::ItemStack,
+        items::ItemSpec,
+    };
 
     impl ItemStack {
         /// Moves the native stack into an immutable handle that can be retained across ticks.
@@ -232,6 +233,20 @@ pub mod api {
         pub fn drop_stack(&self, position: Position, stack: &ItemStack) -> ApiResult<i32> {
             let item = stack.host();
             host::drop_stack(self.host(), position, item.copy_with_count(item.count()))
+                .map_err(ApiString::from)
+                .into()
+        }
+
+        /// Current world border size (side length in blocks), mid-move included.
+        #[must_use]
+        pub fn world_border_size(&self) -> f64 {
+            self.host().world_border_size()
+        }
+
+        /// Moves the world border from its current size to `size` over `ticks` (0: at once),
+        /// like `/worldborder set <size> <seconds>`.
+        pub fn set_world_border_size(&self, size: f64, ticks: i64) -> ApiResult<()> {
+            host::set_world_border_size(self.host(), size, ticks)
                 .map_err(ApiString::from)
                 .into()
         }

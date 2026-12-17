@@ -1,11 +1,12 @@
 //! Release through the party menu, reuse the slot, and reject old controls and in-flight balls.
-use super::*;
 use steel_core::{
     entity::{Entity, SharedEntity},
     inventory::container::Container,
     world::World,
 };
 use steel_registry::data_components::vanilla_components::CUSTOM_DATA;
+
+use super::*;
 
 const PATH: &str = "creatures:state/party/0";
 
@@ -182,7 +183,7 @@ pub(super) async fn menu_release(
             deployed
                 .as_living_entity()
                 .ok_or("creature is not living")?
-                .get_health(),
+                .health(),
             1.0
         );
         click(&actor, 9)?;
