@@ -624,6 +624,18 @@ impl World {
         self.store_world_border_data_if_changed(data);
     }
 
+    /// Replaces the whole border before any player joins, so no update packet is sent.
+    pub(crate) fn replace_world_border(
+        &self,
+        data: WorldBorderData,
+    ) -> Result<(), WorldBorderError> {
+        let border = WorldBorder::new(data)?;
+        let data = border.to_data();
+        *self.world_border.lock() = border;
+        self.store_world_border_data_if_changed(data);
+        Ok(())
+    }
+
     pub(super) fn sync_world_border_to_level_data(&self) {
         let data = self.world_border.lock().to_data();
         self.store_world_border_data_if_changed(data);

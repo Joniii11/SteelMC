@@ -225,6 +225,13 @@ impl PreparedWorld {
             ));
             data.data_mut().initialized = true;
         }
+        if let WorldSource::Template(template) = &request.source {
+            world
+                .replace_world_border(template.world_border)
+                .map_err(|error| {
+                    format!("invalid world border in template {}: {error}", template.key)
+                })?;
+        }
         // Prepare the authored spawn before anyone can enter the world.
         let chunk = ChunkPos::from_block_pos(request.spawn);
         prepared.spawn_ticket = Some(world.chunk_map.request_square(
