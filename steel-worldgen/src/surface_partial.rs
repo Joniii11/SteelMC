@@ -1,11 +1,15 @@
-//! resolve surface rules below the preliminary surface from y and biome sets
-//! anything undecidable stays opaque and falls back to the full rule
+//! Precompute surface rules below the preliminary surface from height and biome.
+
+use crate::noise::OreVeinMaterial;
+use crate::surface::MaterialOreResults;
 
 /// A surface rule tree reduced to what is decidable below the preliminary surface.
 #[derive(Debug)]
 pub enum PartialSurfaceRule {
     /// Place the rule's block state at this index.
     Block(usize),
+    /// A material ore rule, indexed in the original depth-first evaluation order.
+    OreVein(usize),
     /// Children in order; the first that places a block wins.
     Sequence(&'static [Self]),
     /// Run the rule when the condition holds.
@@ -48,29 +52,92 @@ pub enum PartialSurfaceOutcome {
     Evaluate,
 }
 
+/// Ordered material ore returns that can precede a known block, no change, or a full evaluation.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PartialSurfacePlan {
+    /// Each set bit tests a prefilled ore result. Lower indices occur earlier in the rule tree.
+    pub ore_mask: u64,
+    /// The action when none of the selected material ore rules places a block.
+    pub fallback: PartialSurfaceOutcome,
+}
+
+impl PartialSurfacePlan {
+    /// A plan whose remaining decision requires the normal generated surface rule.
+    pub const EVALUATE: Self = Self::plain(PartialSurfaceOutcome::Evaluate);
+
+    const fn plain(fallback: PartialSurfaceOutcome) -> Self {
+        Self {
+            ore_mask: 0,
+            fallback,
+        }
+    }
+
+    /// First applicable material decision in the original rule order.
+    #[must_use]
+    pub fn first_ore(self, results: &MaterialOreResults<'_>) -> Option<(usize, OreVeinMaterial)> {
+        let mut mask = self.ore_mask;
+        while mask != 0 {
+            let index = mask.trailing_zeros() as usize;
+            if let Some(material) = results.get(index) {
+                return Some((index, material));
+            }
+            mask &= mask - 1;
+        }
+
+        None
+    }
+}
+
 impl PartialSurfaceRule {
-    /// resolve below the preliminary surface using y and biome memberships
-    /// first placing child wins; unknown conditions matter only if their body can place
+    /// Resolve below the preliminary surface when no material values are known.
     #[must_use]
     pub fn resolve(&self, block_y: i32, biome_set_mask: u64) -> PartialSurfaceOutcome {
+        let plan = self.plan(block_y, biome_set_mask);
+        if plan.ore_mask == 0 {
+            plan.fallback
+        } else {
+            PartialSurfaceOutcome::Evaluate
+        }
+    }
+
+    /// Precompute a decision from height and biome, retaining earlier material returns.
+    #[must_use]
+    pub fn plan(&self, block_y: i32, biome_set_mask: u64) -> PartialSurfacePlan {
+        use PartialSurfaceOutcome::{Keep, Place};
+
         match self {
-            Self::Block(index) => PartialSurfaceOutcome::Place(*index),
-            Self::Sequence(rules) => rules
-                .iter()
-                .map(|rule| rule.resolve(block_y, biome_set_mask))
-                .find(|outcome| *outcome != PartialSurfaceOutcome::Keep)
-                .unwrap_or(PartialSurfaceOutcome::Keep),
+            Self::Block(index) => PartialSurfacePlan::plain(Place(*index)),
+            Self::OreVein(index) if *index < u64::BITS as usize => PartialSurfacePlan {
+                ore_mask: 1 << index,
+                fallback: Keep,
+            },
+            Self::OreVein(_) | Self::Opaque => PartialSurfacePlan::EVALUATE,
+            Self::Sequence(rules) => {
+                let mut plan = PartialSurfacePlan::plain(Keep);
+                for rule in *rules {
+                    let child = rule.plan(block_y, biome_set_mask);
+                    plan.ore_mask |= child.ore_mask;
+                    plan.fallback = child.fallback;
+                    if plan.fallback != Keep {
+                        break;
+                    }
+                }
+                plan
+            }
             Self::Condition(condition, then_run) => {
                 match condition.resolve(block_y, biome_set_mask) {
-                    Some(false) => PartialSurfaceOutcome::Keep,
-                    Some(true) => then_run.resolve(block_y, biome_set_mask),
-                    None => match then_run.resolve(block_y, biome_set_mask) {
-                        PartialSurfaceOutcome::Keep => PartialSurfaceOutcome::Keep,
-                        _ => PartialSurfaceOutcome::Evaluate,
-                    },
+                    Some(false) => PartialSurfacePlan::plain(Keep),
+                    Some(true) => then_run.plan(block_y, biome_set_mask),
+                    None => {
+                        let child = then_run.plan(block_y, biome_set_mask);
+                        if child == PartialSurfacePlan::plain(Keep) {
+                            child
+                        } else {
+                            PartialSurfacePlan::EVALUATE
+                        }
+                    }
                 }
             }
-            Self::Opaque => PartialSurfaceOutcome::Evaluate,
         }
     }
 }
@@ -108,6 +175,8 @@ mod tests {
     use super::{
         PartialSurfaceCondition as C, PartialSurfaceOutcome as O, PartialSurfaceRule as R,
     };
+    use crate::noise::OreVeinMaterial;
+    use crate::surface::MaterialOreResults;
 
     /// Shaped like the 26.x overworld rule's top level.
     static RULE: R = R::Sequence(&[
@@ -142,5 +211,40 @@ mod tests {
         assert_eq!(RULE.resolve(40, 0), O::Keep);
         assert_eq!(RULE.resolve(40, sulfur), O::Evaluate); // sulfur noise
         assert_eq!(RULE.resolve(-64, sulfur), O::Place(0)); // bedrock comes first
+    }
+
+    #[test]
+    fn material_decisions_keep_rule_priority_and_stop_at_opaque_branches() {
+        static RULE: R = R::Sequence(&[
+            R::OreVein(0),
+            R::OreVein(1),
+            R::Condition(C::BiomeSet(0), &R::Opaque),
+            R::OreVein(2),
+            R::Block(0),
+        ]);
+
+        let all_results = [
+            Some(OreVeinMaterial::Filler),
+            Some(OreVeinMaterial::Ore),
+            None,
+        ];
+        let normal = RULE.plan(0, 0);
+        assert_eq!(normal.fallback, O::Place(0));
+        assert_eq!(
+            normal.first_ore(&MaterialOreResults::PerRule(&all_results)),
+            Some((0, OreVeinMaterial::Filler))
+        );
+
+        let later_result = [None, None, Some(OreVeinMaterial::RawOre)];
+        let opaque = RULE.plan(0, 1);
+        assert_eq!(opaque.fallback, O::Evaluate);
+        assert_eq!(
+            opaque.first_ore(&MaterialOreResults::PerRule(&later_result)),
+            None
+        );
+        assert_eq!(
+            normal.first_ore(&MaterialOreResults::PerRule(&later_result)),
+            Some((2, OreVeinMaterial::RawOre))
+        );
     }
 }

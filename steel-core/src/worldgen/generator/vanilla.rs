@@ -32,7 +32,7 @@ use steel_worldgen::structure::GenerationContext;
 use steel_worldgen::surface::{
     MaterialOreResults, SurfaceBiomeProvider, SurfaceConditionNoiseCache, SurfaceRuleContext,
 };
-use steel_worldgen::surface_partial::PartialSurfaceOutcome;
+use steel_worldgen::surface_partial::{PartialSurfaceOutcome, PartialSurfacePlan};
 
 use crate::chunk::Chunk;
 use crate::chunk::heightmap::{Heightmap, HeightmapType};
@@ -952,19 +952,28 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
 
                     stone_depth_above += 1;
 
-                    // Below the preliminary surface the rule is mostly
-                    // decided by Y and biome class; run it only when not.
-                    let outcome = if y < min_surface_level && preliminary_surface_corners.is_some()
-                    {
+                    // Resolve the part of the rule decided below the preliminary surface.
+                    let plan = if y < min_surface_level && preliminary_surface_corners.is_some() {
                         biome_col
                             .as_mut()
-                            .map_or(PartialSurfaceOutcome::Evaluate, |col| {
-                                col.below_preliminary_outcome(y)
+                            .map_or(PartialSurfacePlan::EVALUATE, |col| {
+                                col.below_preliminary_plan(y)
                             })
                     } else {
-                        PartialSurfaceOutcome::Evaluate
+                        PartialSurfacePlan::EVALUATE
                     };
-                    match outcome {
+                    let ore_vein_results =
+                        if plan.ore_mask != 0 || plan.fallback == PartialSurfaceOutcome::Evaluate {
+                            material_column.at(relative_y, material_rule_count)
+                        } else {
+                            MaterialOreResults::Empty
+                        };
+                    if let Some((rule, material)) = plan.first_ore(&ore_vein_results) {
+                        pending_writes
+                            .push((relative_y, N::material_ore_vein_state(rule, material)));
+                        continue;
+                    }
+                    match plan.fallback {
                         PartialSurfaceOutcome::Keep => continue,
                         PartialSurfaceOutcome::Place(index) => {
                             pending_writes.push((relative_y, surface_rule_block_states[index]));
@@ -980,8 +989,6 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         &mut next_ceiling_stone_y,
                         needs_material_lookup,
                     );
-
-                    let ore_vein_results = material_column.at(relative_y, material_rule_count);
 
                     let eager_biome_id = if surface_rule_uses_biome && !lazy_surface_rule_biome {
                         biome_col
