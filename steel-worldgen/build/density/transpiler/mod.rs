@@ -49,6 +49,7 @@ pub(super) mod material_ore;
 mod material_ore_threshold;
 mod naming;
 mod nonpositive;
+mod terrain_density;
 
 /// Input to the transpiler.
 pub struct TranspilerInput {

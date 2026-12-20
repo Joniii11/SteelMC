@@ -185,6 +185,13 @@ pub trait DimensionNoises: Sized + Send + Sync {
     /// such proof exists.
     fn final_density_nonpositive_channels() -> Option<&'static [usize]>;
 
+    /// Channels of the matched terrain-density graph: main, noodle toggle,
+    /// noodle thickness, and the two noodle ridges.
+    #[must_use]
+    fn terrain_density_channels() -> Option<[usize; 5]> {
+        None
+    }
+
     /// Compute blended noise for an entire column of Y values.
     ///
     /// Called by `NoiseChunk::fill_slice` before iterating over Y corners.

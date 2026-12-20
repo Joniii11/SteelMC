@@ -22,6 +22,7 @@ mod perlin_noise;
 mod perlin_simplex_noise;
 mod preliminary_surface_store;
 mod simplex_noise;
+mod solid_cells;
 
 pub use aquifer::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
 pub use beardifier::Beardifier;
@@ -31,7 +32,7 @@ pub use end_islands::EndIslands;
 pub use improved_noise::ImprovedNoise;
 pub use material_ore_kernel::material_ore_mask;
 pub use material_ore_words::{MaterialOreColumn, MaterialOreRuleCells, MaterialOreWords};
-pub use noise_chunk::{MaterialOreCorners, NoiseChunk};
+pub use noise_chunk::{MaterialOreCorners, NoiseChunk, TerrainNoiseSample};
 pub use normal_noise::NormalNoise;
 pub use ore_veinifier::{OreVeinMaterial, OreVeinifier};
 pub use perlin_noise::PerlinNoise;

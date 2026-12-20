@@ -1,7 +1,5 @@
 //! `NoiseChunk`: cell-based terrain density evaluation with trilinear interpolation.
 //!
-//! Matches vanilla's `NoiseChunk` + `NoiseBasedChunkGenerator.doFill()` flow.
-//!
 //! Vanilla wraps density functions with `Interpolated` markers. Only the inner
 //! functions (arguments to `Interpolated`) are evaluated at cell corners; the
 //! outer operations (squeeze, min, etc.) are applied per-block after trilinear
@@ -11,7 +9,9 @@
 
 use std::array;
 use std::marker::PhantomData;
-use std::simd::f32x4;
+use std::simd::cmp::SimdPartialOrd;
+use std::simd::num::SimdFloat;
+use std::simd::{Select, f32x4, f32x8};
 
 use glam::IVec3;
 
@@ -19,17 +19,34 @@ use steel_math::lerp;
 use steel_utils::SIMD_BATCH;
 use steel_worldgen::density::{ColumnCache, DimensionNoises, NoiseSettings};
 
+use super::solid_cells;
 use crate::noise::{Beardifier, CornerColumnStore};
 
 /// Maximum number of interpolation channels supported.
-const MAX_INTERP: usize = 16;
+pub(super) const MAX_INTERP: usize = 16;
 const INTERPOLATION_LANES: usize = 4;
 
 /// Maximum slice length (`z_corners` * `corners_y`) across all dimensions.
 /// Overworld: (16/4+1) * (384/8+1) = 5 * 49 = 245. Rounded up for headroom.
-const MAX_SLICE_LEN: usize = 256;
+pub(super) const MAX_SLICE_LEN: usize = 256;
 /// The largest Vanilla noise cell height (overworld's is 8).
 const MAX_CELL_HEIGHT: usize = 16;
+pub(super) const CHUNK_WIDTH: i32 = 16;
+const DENSITY_Y_LANES: usize = f32x8::LEN;
+
+const SQUEEZE_LINEAR_DIVISOR: f32 = 2.0;
+const SQUEEZE_CUBIC_DIVISOR: f32 = 24.0;
+const NOODLE_DISABLED_TOGGLE_MIN: f32 = -1_000_000.0;
+const NOODLE_DISABLED_DENSITY: f32 = 64.0;
+pub(super) const NOODLE_RIDGE_SCALE: f32 = 1.5;
+
+/// One generated terrain block, or a full vertical run of strictly positive density.
+pub enum TerrainNoiseSample {
+    /// Density at the callback's position.
+    Block(f32),
+    /// Consecutive solid positions starting at the callback's Y coordinate.
+    SolidRun(usize),
+}
 
 /// Stores density values at cell corners for a single chunk and provides
 /// trilinear interpolation between corners for block-level resolution.
@@ -49,10 +66,7 @@ pub struct NoiseChunk<N: DimensionNoises> {
     /// `corner_idx = z_corner * corners_y + y_corner` (range `[0, slice_len)`)
     /// and `ch` is the interpolation channel (range `[0, interp_count)`).
     ///
-    /// We keep all slices materialized rather than alternating two buffers so
-    /// the slice-fill phase can run in parallel: each `cx` boundary's noise
-    /// tree evaluation is independent. The per-block trilerp loop then
-    /// indexes `slices[cx]` and `slices[cx + 1]` sequentially.
+    /// The full grid lets solid cells be certified before block interpolation.
     slices: Vec<Box<[f32; MAX_INTERP * MAX_SLICE_LEN]>>,
     /// Number of active interpolation channels.
     interp_count: usize,
@@ -97,7 +111,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         let first_cell_z = chunk_min_block_z.div_euclid(cell_width);
         let cell_min_y = min_y.div_euclid(cell_height);
 
-        let cell_count_xz = (16 / cell_width) as usize;
+        let cell_count_xz = (CHUNK_WIDTH / cell_width) as usize;
         let cell_count_y = (height / cell_height) as usize;
         let corners_y = cell_count_y + 1;
         let z_corners = cell_count_xz + 1;
@@ -120,7 +134,6 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         let n_slices = cell_count_xz + 1;
         let mut slices = Vec::with_capacity(n_slices);
         for _ in 0..n_slices {
-            // This is a per-chunk constructor, so the stack temporary is fine.
             slices.push(Box::new([0.0_f32; MAX_INTERP * MAX_SLICE_LEN]));
         }
 
@@ -138,12 +151,10 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         }
     }
 
-    /// Fill the slice buffer for the given cell X. Free-standing function so
-    /// each parallel slice-fill can run on its own thread with its own
-    /// `ColumnCache` clone.
+    /// Sample the corner grid at one X boundary.
     #[expect(
         clippy::too_many_arguments,
-        reason = "slice filling needs the precomputed geometry and per-thread cache"
+        reason = "slice filling shares the chunk geometry and column caches"
     )]
     fn fill_slice_into(
         slice: &mut [f32; MAX_INTERP * MAX_SLICE_LEN],
@@ -270,10 +281,74 @@ impl<N: DimensionNoises> NoiseChunk<N> {
     /// which the caller guarantees places nothing and changes no state there.
     #[expect(
         clippy::too_many_arguments,
+        reason = "keeps the terrain fill interface"
+    )]
+    pub fn fill<F, M>(
+        &mut self,
+        noises: &N,
+        cache: &mut N::ColumnCache,
+        beardifier: Option<&Beardifier>,
+        unsampled_air_min_y: i32,
+        corner_columns: &CornerColumnStore,
+        material_segment: M,
+        mut place_block: F,
+    ) where
+        F: FnMut(usize, i32, usize, f32, &[f32], &mut N::ColumnCache),
+        M: FnMut(usize, i32, usize, &[[f32; MAX_INTERP]]),
+    {
+        self.fill_terrain::<false, _, _>(
+            noises,
+            cache,
+            beardifier,
+            unsampled_air_min_y,
+            corner_columns,
+            material_segment,
+            |x, y, z, sample, interpolated, cache| {
+                if let TerrainNoiseSample::Block(density) = sample {
+                    place_block(x, y, z, density, interpolated, cache);
+                }
+            },
+        );
+    }
+
+    /// Fill as in [`Self::fill`], emitting fully positive vertical spans as solid runs.
+    ///
+    /// Certified solid cells produce material segments only below the material
+    /// height. Those segments carry only the configured material channels.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shares the regular terrain fill interface"
+    )]
+    pub fn fill_with_solid_runs<F, M>(
+        &mut self,
+        noises: &N,
+        cache: &mut N::ColumnCache,
+        beardifier: Option<&Beardifier>,
+        unsampled_air_min_y: i32,
+        corner_columns: &CornerColumnStore,
+        material_segment: M,
+        place_block: F,
+    ) where
+        F: FnMut(usize, i32, usize, TerrainNoiseSample, &[f32], &mut N::ColumnCache),
+        M: FnMut(usize, i32, usize, &[[f32; MAX_INTERP]]),
+    {
+        self.fill_terrain::<true, _, _>(
+            noises,
+            cache,
+            beardifier,
+            unsampled_air_min_y,
+            corner_columns,
+            material_segment,
+            place_block,
+        );
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "keeps the cell interpolation and block traversal together"
     )]
-    pub fn fill<F, M>(
+    fn fill_terrain<const SOLID_RUNS: bool, F, M>(
         &mut self,
         noises: &N,
         cache: &mut N::ColumnCache,
@@ -283,7 +358,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         mut material_segment: M,
         mut place_block: F,
     ) where
-        F: FnMut(usize, i32, usize, f32, &[f32], &mut N::ColumnCache),
+        F: FnMut(usize, i32, usize, TerrainNoiseSample, &[f32], &mut N::ColumnCache),
         M: FnMut(usize, i32, usize, &[[f32; MAX_INTERP]]),
     {
         let cell_width = N::Settings::CELL_WIDTH;
@@ -296,13 +371,6 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         let first_cell_z = self.first_cell_z;
         let block_ys: &[i32] = &self.block_ys;
 
-        // Pre-fill ALL slices sequentially. Each `(cell_x boundary)` slice is an
-        // independent noise-tree evaluation; the grid in `cache` is set up by the
-        // caller via `init_grid` and is read-only here, while each slice only
-        // overwrites the cache's per-column active fields — so one cache is reused
-        // across slices without cloning. The chunk pipeline already parallelises
-        // across chunks, so parallelising the 5 slices here would nest rayon work
-        // and add coordination + cache-clone overhead with no spare cores to use.
         let n_slices = cell_count_xz + 1;
         let mut local_blended = vec![0.0_f32; corners_y];
         for (cx_off, slice) in self.slices[..n_slices].iter_mut().enumerate() {
@@ -326,14 +394,43 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         let mut air_cells = vec![false; cell_count_y];
         let y_count = cell_height as usize;
         debug_assert!(y_count <= MAX_CELL_HEIGHT);
+
+        let terrain_channels = if SOLID_RUNS && y_count == DENSITY_Y_LANES {
+            N::terrain_density_channels()
+        } else {
+            None
+        };
+        let min_y = self.cell_min_y * cell_height;
+        let geometry_matches = cell_width == solid_cells::CELL_WIDTH
+            && cell_height == solid_cells::CELL_HEIGHT
+            && cell_count_xz == solid_cells::CELL_COLUMNS
+            && min_y == N::Settings::MIN_Y
+            && (2..=solid_cells::MAX_Y_CORNERS).contains(&corners_y);
+        let certified = terrain_channels
+            .filter(|_| geometry_matches)
+            .map(|channels| {
+                solid_cells::certified_cells(
+                    &self.slices,
+                    corners_y,
+                    channels,
+                    min_y,
+                    first_cell_x * cell_width,
+                    first_cell_z * cell_width,
+                    beardifier,
+                )
+            });
+
         let inverse_height = f32x4::splat(1.0 / cell_height as f32);
         let channel_batches = interp_count.div_ceil(INTERPOLATION_LANES);
         let all_batches = (1_usize << channel_batches) - 1;
-        let proving_batches = air_channels.map_or(0, |channels| {
+        let channel_batch_mask = |channels: &[usize]| {
             channels.iter().fold(0, |mask, &channel| {
                 mask | (1 << (channel / INTERPOLATION_LANES))
             })
-        });
+        };
+        let proving_batches = air_channels.map_or(0, channel_batch_mask);
+        let material_batches = channel_batch_mask(N::material_ore_vein_channels());
+        let material_height = N::material_ore_vein_height();
 
         // Reuse Z partials across X without changing vanilla's Z/X/Y arithmetic.
         let mut z_partials =
@@ -348,6 +445,18 @@ impl<N: DimensionNoises> NoiseChunk<N> {
             for cell_z_idx in 0..cell_count_xz {
                 let z0_base = cell_z_idx * corners_y;
                 let z1_base = (cell_z_idx + 1) * corners_y;
+                let solid_column = certified.as_ref().map_or(0, |columns| {
+                    columns[cell_x_idx * cell_count_xz + cell_z_idx]
+                });
+
+                let (terrain_rows, material_rows) = if solid_column == 0 {
+                    (0, 0)
+                } else {
+                    let terrain = ((1_u64 << cell_count_y) - 1) & !solid_column;
+                    let material_cells = material_height.div_ceil(y_count).min(cell_count_y);
+                    let material = solid_column & ((1_u64 << material_cells) - 1);
+                    (terrain | (terrain << 1), material | (material << 1))
+                };
 
                 let cell_min_x = (self.first_cell_x + cell_x_idx as i32) * cell_width;
                 let cell_min_z = (self.first_cell_z + cell_z_idx as i32) * cell_width;
@@ -378,12 +487,22 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                 for z_in_cell in 0..cell_width as usize {
                     let factor_z = f32x4::splat(z_in_cell as f32 / cell_width as f32);
                     for corner_y in 0..corners_y {
+                        let batches = if solid_column == 0 || terrain_rows & (1 << corner_y) != 0 {
+                            all_batches
+                        } else if material_rows & (1 << corner_y) != 0 {
+                            material_batches
+                        } else {
+                            continue;
+                        };
                         let i0 = (z0_base + corner_y) * MAX_INTERP;
                         let i1 = (z1_base + corner_y) * MAX_INTERP;
                         let row = (z_in_cell * corners_y + corner_y) * channel_batches;
                         for (batch, channel) in
                             (0..interp_count).step_by(INTERPOLATION_LANES).enumerate()
                         {
+                            if batches & (1 << batch) == 0 {
+                                continue;
+                            }
                             let corner = |slice: &[f32], base| {
                                 // SAFETY: construction bounds the corner count by
                                 // MAX_SLICE_LEN and interp_count by MAX_INTERP.
@@ -429,6 +548,52 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                             let cell_world_y = (self.cell_min_y + cell_y_idx as i32) * cell_height;
                             let row =
                                 (z_in_cell as usize * corners_y + cell_y_idx) * channel_batches;
+
+                            let fill_batches =
+                                |batches: usize, values_by_y: &mut [[f32; MAX_INTERP]]| {
+                                    for (batch, channel) in
+                                        (0..interp_count).step_by(INTERPOLATION_LANES).enumerate()
+                                    {
+                                        if batches & (1 << batch) == 0 {
+                                            continue;
+                                        }
+
+                                        let [v00, v10] = z_partials[row + batch];
+                                        let [v01, v11] = z_partials[row + channel_batches + batch];
+                                        let v0 = v00 + factor_x_v * (v10 - v00);
+                                        let v1 = v01 + factor_x_v * (v11 - v01);
+                                        let step = (v1 - v0) * inverse_height;
+                                        let mut value = v0 + step * f32x4::splat(0.0);
+
+                                        for values in values_by_y.iter_mut().take(y_count) {
+                                            values[channel..channel + INTERPOLATION_LANES]
+                                                .copy_from_slice(&value.to_array());
+                                            value += step;
+                                        }
+                                    }
+                                };
+
+                            if solid_column & (1 << cell_y_idx) != 0 {
+                                if cell_y_idx * y_count < material_height {
+                                    fill_batches(material_batches, &mut values_by_y);
+                                    material_segment(
+                                        local_x,
+                                        cell_world_y,
+                                        local_z,
+                                        &values_by_y[..y_count],
+                                    );
+                                }
+                                place_block(
+                                    local_x,
+                                    cell_world_y,
+                                    local_z,
+                                    TerrainNoiseSample::SolidRun(y_count),
+                                    &[],
+                                    cache,
+                                );
+                                continue;
+                            }
+
                             if N::interpolated_count() <= INTERPOLATION_LANES {
                                 for (batch, channel) in
                                     (0..interp_count).step_by(INTERPOLATION_LANES).enumerate()
@@ -458,31 +623,6 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                                     continue;
                                 }
                             } else {
-                                let fill_batches =
-                                    |batches: usize, values_by_y: &mut [[f32; MAX_INTERP]]| {
-                                        for (batch, channel) in (0..interp_count)
-                                            .step_by(INTERPOLATION_LANES)
-                                            .enumerate()
-                                        {
-                                            if batches & (1 << batch) == 0 {
-                                                continue;
-                                            }
-
-                                            let [v00, v10] = z_partials[row + batch];
-                                            let [v01, v11] =
-                                                z_partials[row + channel_batches + batch];
-                                            let v0 = v00 + factor_x_v * (v10 - v00);
-                                            let v1 = v01 + factor_x_v * (v11 - v01);
-                                            let step = (v1 - v0) * inverse_height;
-                                            let mut value = v0 + step * f32x4::splat(0.0);
-
-                                            for values in values_by_y.iter_mut().take(y_count) {
-                                                values[channel..channel + INTERPOLATION_LANES]
-                                                    .copy_from_slice(&value.to_array());
-                                                value += step;
-                                            }
-                                        }
-                                    };
                                 let first_batches = if air_cells[cell_y_idx] {
                                     proving_batches
                                 } else {
@@ -514,38 +654,65 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                                 local_z,
                                 &values_by_y[..y_count],
                             );
+
+                            let density_lanes = terrain_channels.map(|channels| {
+                                let mut densities =
+                                    Self::combine_terrain_density(&values_by_y, channels);
+                                if let Some(samples) = &beard_column {
+                                    let start = cell_y_idx * DENSITY_Y_LANES;
+                                    for (density, &beard) in densities
+                                        .iter_mut()
+                                        .zip(&samples[start..start + DENSITY_Y_LANES])
+                                    {
+                                        *density += beard;
+                                    }
+                                }
+                                densities
+                            });
+                            if density_lanes.is_some_and(|densities| {
+                                f32x8::from_array(densities)
+                                    .simd_gt(f32x8::splat(0.0))
+                                    .all()
+                            }) {
+                                place_block(
+                                    local_x,
+                                    cell_world_y,
+                                    local_z,
+                                    TerrainNoiseSample::SolidRun(y_count),
+                                    &[],
+                                    cache,
+                                );
+                                continue;
+                            }
+
                             for y_in_cell in (0..cell_height).rev() {
                                 let world_y = cell_world_y + y_in_cell;
                                 let interpolated = &values_by_y[y_in_cell as usize][..interp_count];
 
-                                // Apply outer operations per-block.
-                                // x/z are 0 because vanilla's outer operations (squeeze, add, mul,
-                                // quarter_negative, blend_alpha, blend_offset) are x/z-independent;
-                                // only Y matters for YClampedGradient.
-                                let mut density = noises.combine_interpolated(
-                                    cache,
-                                    &interpolated[..interp_count],
-                                    0,
-                                    world_y,
-                                    0,
-                                );
-
-                                // Vanilla integrates beardifier as `add(final_density, beardifier)`
-                                // wrapped in `cacheAllInCell` — i.e. evaluated per-block, after the
-                                // outer ops on `final_density` have run. Adding it at cell corners
-                                // would put it inside the squeeze and trilerp it linearly across
-                                // the cell, both of which diverge from vanilla for large beardifier
-                                // values inside a structure's pieces.
-                                if let Some(samples) = &beard_column {
-                                    density += samples[cell_y_idx * y_count + y_in_cell as usize];
-                                }
+                                let density = if let Some(densities) = density_lanes {
+                                    densities[y_in_cell as usize]
+                                } else {
+                                    let mut density = noises.combine_interpolated(
+                                        cache,
+                                        interpolated,
+                                        0,
+                                        world_y,
+                                        0,
+                                    );
+                                    // Vanilla adds the beardifier after final-density combination.
+                                    if let Some(samples) = &beard_column {
+                                        density +=
+                                            samples[cell_y_idx * y_count + y_in_cell as usize];
+                                    }
+                                    density
+                                };
 
                                 place_block(
                                     local_x,
                                     world_y,
                                     local_z,
-                                    density,
-                                    &interpolated[..interp_count],
+                                    TerrainNoiseSample::Block(density),
+                                    interpolated,
                                     cache,
                                 );
                             }
@@ -553,10 +720,33 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                     }
                 }
             }
-
-            // No swap needed: all slices are pre-filled and indexed directly
-            // via `self.slices[cell_x_idx]` / `[cell_x_idx + 1]`.
         }
+    }
+
+    /// Evaluate the graph recognized by the build-time matcher in scalar f32 order.
+    fn combine_terrain_density(
+        rows: &[[f32; MAX_INTERP]; MAX_CELL_HEIGHT],
+        [main, toggle, thickness, ridge_a, ridge_b]: [usize; 5],
+    ) -> [f32; DENSITY_Y_LANES] {
+        let values = |channel| f32x8::from_array(array::from_fn(|y| rows[y][channel]));
+        let zero = f32x8::splat(0.0);
+        let main = values(main);
+        let low = f32x8::splat(-1.0);
+        let high = f32x8::splat(1.0);
+        let clamped = main.simd_lt(low).select(low, main);
+        let clamped = clamped.simd_gt(high).select(high, clamped);
+        let surface = clamped / f32x8::splat(SQUEEZE_LINEAR_DIVISOR)
+            - clamped * clamped * clamped / f32x8::splat(SQUEEZE_CUBIC_DIVISOR);
+
+        let ridge_a = values(ridge_a).abs();
+        let ridge_b = values(ridge_b).abs();
+        let ridge = ridge_a.simd_gt(ridge_b).select(ridge_a, ridge_b);
+        let noodle = values(thickness) + ridge * f32x8::splat(NOODLE_RIDGE_SCALE);
+        let toggle = values(toggle);
+        let noodle = (toggle.simd_ge(f32x8::splat(NOODLE_DISABLED_TOGGLE_MIN))
+            & toggle.simd_lt(zero))
+        .select(f32x8::splat(NOODLE_DISABLED_DENSITY), noodle);
+        (surface.simd_lt(noodle).select(surface, noodle) + zero).to_array()
     }
 
     fn channels_are_nonpositive(values_by_y: &[[f32; MAX_INTERP]], channels: &[usize]) -> bool {
@@ -948,6 +1138,80 @@ mod tests {
             },
         );
         visits
+    }
+
+    #[test]
+    fn solid_runs_match_the_exact_terrain_fill() {
+        use super::TerrainNoiseSample;
+
+        let noises = create_noises::<OverworldNoises>();
+        let (chunk_x, chunk_z) = (-84, 68);
+        let (min_x, min_z) = (chunk_x * 16, chunk_z * 16);
+        assert!(OverworldNoises::terrain_density_channels().is_some());
+        let min_y = <OverworldNoises as DimensionNoises>::Settings::MIN_Y;
+        let material_height = OverworldNoises::material_ore_vein_height();
+        let material_bits = |y: i32, rows: &[[f32; MAX_INTERP]]| {
+            let count = material_height.saturating_sub((y - min_y) as usize);
+            rows.iter()
+                .take(count)
+                .flat_map(|row| {
+                    OverworldNoises::material_ore_vein_channels()
+                        .iter()
+                        .map(move |&channel| row[channel].to_bits())
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut chunk = NoiseChunk::<OverworldNoises>::new(min_x, min_z);
+        let mut cache = <OverworldNoises as DimensionNoises>::ColumnCache::default();
+        cache.init_grid(min_x, min_z, &noises);
+        let mut expected = Vec::new();
+        let mut expected_material = Vec::new();
+        chunk.fill(
+            &noises,
+            &mut cache,
+            None,
+            i32::MAX,
+            &CornerColumnStore::default(),
+            |x, y, z, rows| {
+                let bits = material_bits(y, rows);
+                if !bits.is_empty() {
+                    expected_material.push(((x, y, z), bits));
+                }
+            },
+            |x, y, z, density, _, _| expected.push(((x, y, z), density.to_bits())),
+        );
+        let mut expected = expected.into_iter();
+        let mut expected_material = expected_material.into_iter();
+        let mut solid_runs = 0;
+        chunk.fill_with_solid_runs(
+            &noises,
+            &mut cache,
+            None,
+            i32::MAX,
+            &CornerColumnStore::default(),
+            |x, y, z, rows| {
+                let bits = material_bits(y, rows);
+                if !bits.is_empty() {
+                    assert_eq!(expected_material.next(), Some(((x, y, z), bits)));
+                }
+            },
+            |x, y, z, sample, _, _| match sample {
+                TerrainNoiseSample::Block(density) => {
+                    assert_eq!(expected.next(), Some(((x, y, z), density.to_bits())));
+                }
+                TerrainNoiseSample::SolidRun(count) => {
+                    solid_runs += 1;
+                    for block_y in (y..y + count as i32).rev() {
+                        let (position, bits) = expected.next().expect("visit for solid run");
+                        assert_eq!(position, (x, block_y, z));
+                        assert!(f32::from_bits(bits) > 0.0);
+                    }
+                }
+            },
+        );
+        assert!(solid_runs > 0);
+        assert!(expected.next().is_none());
+        assert!(expected_material.next().is_none());
     }
 
     /// Skipping every provable cell must leave the visited blocks and their

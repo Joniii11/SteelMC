@@ -579,6 +579,12 @@ impl<N: DimensionNoises> Aquifer<N> {
         y_anchor
     }
 
+    /// Record the aquifer state after a run of strictly positive densities.
+    #[inline]
+    pub const fn record_solid_run(&mut self) {
+        self.should_schedule_fluid_update = false;
+    }
+
     /// Compute what block to place at this position given the interpolated density.
     #[inline]
     pub fn compute_substance(
@@ -591,7 +597,7 @@ impl<N: DimensionNoises> Aquifer<N> {
     ) -> AquiferResult {
         // Solid block — let the caller decide (stone or ore)
         if density > 0.0 {
-            self.should_schedule_fluid_update = false;
+            self.record_solid_run();
             return AquiferResult::Solid;
         }
 

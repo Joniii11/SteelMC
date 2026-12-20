@@ -22,6 +22,7 @@ use super::naming::{
     sanitize_name,
 };
 use super::nonpositive::final_density_nonpositive_channels;
+use super::terrain_density::{TERRAIN_DENSITY_CHANNEL_COUNT, has_terrain_density_shape};
 use crate::density::DensityFunction;
 
 const AQUIFER_ROUTERS: [&str; 4] = [
@@ -376,6 +377,23 @@ impl TranspileContext {
                 },
             );
 
+        let terrain_density_channels = entries
+            .get("final_density")
+            .filter(|info| {
+                info.end - info.start == TERRAIN_DENSITY_CHANNEL_COUNT
+                    && has_terrain_density_shape(&info.df, input)
+            })
+            .map_or_else(
+                || quote! { None },
+                |info| {
+                    let channels = self.interpolated_param_channels[info.start..info.end]
+                        .iter()
+                        .map(|&channel| Literal::usize_unsuffixed(channel));
+                    quote! { Some([#(#channels),*]) }
+                },
+            );
+        let terrain_channel_count = Literal::usize_unsuffixed(TERRAIN_DENSITY_CHANNEL_COUNT);
+
         // Phase 4: Generate combine functions for vein entries
         let combine_vein_toggle_body = if let Some(info) = entries.get("vein_toggle") {
             self.interpolated_param_mode = true;
@@ -488,6 +506,10 @@ impl TranspileContext {
             /// Channels that, when `<= 0` at a block, prove its combined final
             /// density is not positive. Check actual interpolated block values.
             pub const FINAL_DENSITY_NONPOSITIVE_CHANNELS: Option<&[usize]> = #nonpositive_channels;
+
+            /// Interpolation channels for the proven five-input terrain combine.
+            const TERRAIN_DENSITY_CHANNELS: Option<[usize; #terrain_channel_count]> =
+                #terrain_density_channels;
 
             /// Evaluate the inner functions of all `Interpolated` markers at a cell corner.
             ///

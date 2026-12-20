@@ -1506,6 +1506,11 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             }
 
             #[inline]
+            fn terrain_density_channels() -> Option<[usize; 5]> {
+                TERRAIN_DENSITY_CHANNELS
+            }
+
+            #[inline]
             fn compute_noise_column(&self, x: i32, block_ys: &[i32], z: i32, out: &mut [f32]) {
                 self.blended_noise.compute_grid_column::<#settings_struct>(x, block_ys, z, out);
             }

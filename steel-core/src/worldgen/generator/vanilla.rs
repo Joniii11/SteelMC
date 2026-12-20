@@ -26,6 +26,7 @@ use steel_worldgen::noise::{Aquifer, AquiferResult, LazyAquifer, preliminary_sur
 use steel_worldgen::noise::{CornerColumnStore, PreliminarySurfaceStore};
 use steel_worldgen::noise::{
     MaterialOreColumn, MaterialOreCorners, MaterialOreWords, OreVeinMaterial, OreVeinifier,
+    TerrainNoiseSample,
 };
 use steel_worldgen::noise_parameters::get_noise_parameters;
 use steel_worldgen::structure::GenerationContext;
@@ -629,7 +630,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
             vec![None; 16 * 16 * material_column_size]
         };
         let mut material_cache = N::ColumnCache::default();
-        noise_chunk.fill(
+        noise_chunk.fill_with_solid_runs(
             noises,
             &mut column_cache,
             beardifier,
@@ -670,7 +671,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                     emit,
                 );
             },
-            |local_x, world_y, local_z, density, _, _| {
+            |local_x, world_y, local_z, sample, _, _| {
                 // Flush when we move to a new column
                 if local_x != prev_x || local_z != prev_z {
                     if !pending_writes.is_empty() {
@@ -684,6 +685,33 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 }
 
                 let relative_y = (world_y - min_y) as usize;
+                let density = match sample {
+                    TerrainNoiseSample::Block(density) => density,
+                    TerrainNoiseSample::SolidRun(count) => {
+                        aquifer.record_solid_run();
+                        pending_writes.extend(
+                            (relative_y..relative_y + count)
+                                .rev()
+                                .map(|y| (y, default_block_id)),
+                        );
+                        let top_y = world_y + count as i32 - 1;
+                        ocean_floor_complete = ocean_floor_complete
+                            || ocean_floor_wg.update_for_initial_fill(
+                                local_x,
+                                top_y,
+                                local_z,
+                                default_block_id,
+                            );
+                        world_surface_complete = world_surface_complete
+                            || world_surface_wg.update_for_initial_fill(
+                                local_x,
+                                top_y,
+                                local_z,
+                                default_block_id,
+                            );
+                        return;
+                    }
+                };
                 let world_x = chunk_min_x + local_x as i32;
                 let world_z = chunk_min_z + local_z as i32;
 
