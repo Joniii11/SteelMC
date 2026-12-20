@@ -124,7 +124,6 @@ impl FeatureDecorationRunner {
         };
         let profile = OreFeatureProfile::new(config.size);
         let mut placed = 0_u64;
-        let mut tested = OreTestedPositions::with_capacity(search_volume.tested_position_count);
         let targets = ResolvedOreTargets::from_config(registry, config);
         let batch_no_air_exposure = config.discard_chance_on_air_exposure <= 0.0;
         let mut pending_no_air_sections = SmallVec::<[PendingOreSection; 8]>::new();
@@ -150,7 +149,6 @@ impl FeatureDecorationRunner {
                     min_y,
                     height,
                     batch_no_air_exposure,
-                    &mut tested,
                     &mut pending_no_air_sections,
                 )
             } else {
@@ -168,7 +166,6 @@ impl FeatureDecorationRunner {
                     min_y,
                     height,
                     batch_no_air_exposure,
-                    &mut tested,
                     &mut pending_no_air_sections,
                 )
             };
@@ -207,7 +204,8 @@ impl FeatureDecorationRunner {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "keeps the vanilla ore candidate loop monomorphized without hiding state"
+        clippy::too_many_lines,
+        reason = "keeps the ordered mask and scalar candidate visits in the same hot loop"
     )]
     fn collect_ore_candidates<const PROFILE: bool>(
         sections: &mut WorldGenBulkSectionAccess<'_, '_, '_>,
@@ -223,12 +221,17 @@ impl FeatureDecorationRunner {
         min_y: i32,
         height: i32,
         batch_no_air_exposure: bool,
-        tested: &mut OreTestedPositions,
         pending_no_air_sections: &mut SmallVec<[PendingOreSection; 8]>,
     ) -> u64 {
         let mut placed = 0_u64;
         let mut y_distances_squared = SmallVec::<[f64; 16]>::new();
         let mut z_distances_squared = SmallVec::<[f64; 16]>::new();
+        let use_rows =
+            !PROFILE && search_volume.can_use_row_words(&vein_nodes, x_start, y_start, z_start);
+        let mut row_words = use_rows.then(|| vec![0_u64; search_volume.size_xz_y as usize]);
+        let mut tested = row_words
+            .is_none()
+            .then(|| OreTestedPositions::with_capacity(search_volume.tested_position_count));
 
         for node in vein_nodes {
             let radius = node[3];
@@ -276,6 +279,61 @@ impl FeatureDecorationRunner {
                         continue;
                     }
 
+                    let mut visit = |z, sections: &mut WorldGenBulkSectionAccess<'_, '_, '_>| {
+                        if PROFILE {
+                            sections.record_ore_unique_position();
+                        }
+                        if batch_no_air_exposure {
+                            let section_key =
+                                PendingOreSectionKey::from_in_height_coords(min_y, x, y, z);
+                            let Some(pos) = PackedSectionBlockPos::from_local_xyz(
+                                (x & 15) as u8,
+                                (y & 15) as u8,
+                                (z & 15) as u8,
+                            ) else {
+                                panic!("masked ore section-local position escaped section");
+                            };
+                            push_pending_ore_position(pending_no_air_sections, section_key, pos);
+                        } else {
+                            let pos = BlockPos::new(x, y, z);
+                            if sections.can_write_to_pos(pos) {
+                                if PROFILE {
+                                    sections.record_ore_write_allowed_position();
+                                }
+                                if Self::try_place_ore_block_in_bulk(
+                                    sections, registry, random, config, targets, pos,
+                                ) {
+                                    placed += 1;
+                                }
+                            }
+                        }
+                    };
+
+                    if let Some(words) = &mut row_words {
+                        // Transpose the linear vanilla bitset. Keep its aliases at
+                        // the inclusive far edges by including the carry into Z.
+                        let (row, carry) = search_volume.row_word(x_offset, y_offset);
+                        let row = &mut words[row];
+                        let first = (i64::from(z_min) - i64::from(z_start) + carry) as u32;
+                        let last = first + z_distances_squared.len() as u32 - 1;
+                        let covered = (u64::MAX << first) & (u64::MAX >> (u64::BITS - 1 - last));
+                        let mut unseen = covered & !*row;
+                        while unseen != 0 {
+                            let bit = unseen.trailing_zeros();
+                            unseen &= unseen - 1;
+                            let offset = (bit - first) as usize;
+                            if x_y_distance_squared + z_distances_squared[offset] >= 1.0 {
+                                continue;
+                            }
+                            *row |= 1_u64 << bit;
+                            visit(z_min + offset as i32, sections);
+                        }
+                        continue;
+                    }
+
+                    let Some(tested) = &mut tested else {
+                        unreachable!("a vein has either row words or a linear bitset");
+                    };
                     for (z, &z_distance_squared) in (z_min..=z_max).zip(&z_distances_squared) {
                         if x_y_distance_squared + z_distance_squared >= 1.0 {
                             continue;
@@ -291,37 +349,7 @@ impl FeatureDecorationRunner {
                             continue;
                         };
                         if tested.insert(tested_index) {
-                            if PROFILE {
-                                sections.record_ore_unique_position();
-                            }
-                            if batch_no_air_exposure {
-                                let section_key =
-                                    PendingOreSectionKey::from_in_height_coords(min_y, x, y, z);
-                                let Some(pos) = PackedSectionBlockPos::from_local_xyz(
-                                    (x & 15) as u8,
-                                    (y & 15) as u8,
-                                    (z & 15) as u8,
-                                ) else {
-                                    panic!("masked ore section-local position escaped section");
-                                };
-                                push_pending_ore_position(
-                                    pending_no_air_sections,
-                                    section_key,
-                                    pos,
-                                );
-                            } else {
-                                let pos = BlockPos::new(x, y, z);
-                                if sections.can_write_to_pos(pos) {
-                                    if PROFILE {
-                                        sections.record_ore_write_allowed_position();
-                                    }
-                                    if Self::try_place_ore_block_in_bulk(
-                                        sections, registry, random, config, targets, pos,
-                                    ) {
-                                        placed += 1;
-                                    }
-                                }
-                            }
+                            visit(z, sections);
                         }
                     }
                 }
@@ -559,6 +587,46 @@ impl OreSearchVolume {
         })
     }
 
+    /// Larger veins revisit rows frequently enough to amortize a word per row.
+    fn can_use_row_words(
+        self,
+        nodes: &[[f64; 4]],
+        x_start: i32,
+        y_start: i32,
+        z_start: i32,
+    ) -> bool {
+        const MIN_ROW_WORD_WIDTH: i64 = 12;
+        if self.size_xz < MIN_ROW_WORD_WIDTH || self.size_xz >= i64::from(u64::BITS - 2) {
+            return false;
+        }
+        let max_y = self.size_xz_y / self.size_xz;
+        nodes.iter().all(|node| {
+            let radius = node[3];
+            radius < 0.0
+                || (i64::from(fast_floor(node[0] + radius)) - i64::from(x_start) <= self.size_xz
+                    && i64::from(fast_floor(node[1] + radius)) - i64::from(y_start) <= max_y
+                    && i64::from(fast_floor(node[2] + radius)) - i64::from(z_start) <= self.size_xz)
+        })
+    }
+
+    #[inline]
+    fn row_word(self, x_offset: i64, y_offset: i64) -> (usize, i64) {
+        let xy = x_offset + y_offset * self.size_xz;
+        // The row-word bounds allow at most one extra X row after the inclusive Y edge.
+        // A one-row search volume can therefore reach twice the stride at its far corner.
+        debug_assert!((0..=2 * self.size_xz_y).contains(&xy));
+        if xy < self.size_xz_y {
+            return (xy as usize, 0);
+        }
+
+        let row = xy - self.size_xz_y;
+        if row == self.size_xz_y {
+            (0, 2)
+        } else {
+            (row as usize, 1)
+        }
+    }
+
     #[inline]
     fn index_from_offsets(self, x_offset: i64, y_offset: i64, z_offset: i64) -> Option<usize> {
         if x_offset < 0 || y_offset < 0 || z_offset < 0 {
@@ -757,6 +825,28 @@ mod tests {
             volume.and_then(|volume| volume.index_from_offsets(0, 1, 0)),
             Some(4)
         );
+    }
+
+    #[test]
+    fn ore_tested_row_words_preserve_inclusive_edge_aliases() {
+        for (width, height) in [(12, 1), (12, 6), (61, 1), (61, 6)] {
+            let volume = OreSearchVolume::new(width, height).expect("positive test volume");
+            let stride = volume.size_xz_y as usize;
+            for x in 0..=i64::from(width) {
+                for y in 0..=i64::from(height) {
+                    let (row, carry) = volume.row_word(x, y);
+                    assert!(row < stride);
+                    for z in 0..=i64::from(width) {
+                        let lane = (z + carry) as usize;
+                        assert!(lane < u64::BITS as usize);
+                        assert_eq!(
+                            volume.index_from_offsets(x, y, z),
+                            Some(row + lane * stride),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
