@@ -2,7 +2,7 @@ use std::iter::FusedIterator;
 
 use steel_utils::{BlockPos, ChunkPos, Direction, SectionPos};
 
-use super::LightSectionRange;
+use super::{LightAxisDirection, LightSectionRange};
 
 /// Horizontal cache radius used by `ScalableLux` light propagation.
 pub const LIGHT_CACHE_RADIUS: i32 = 2;
@@ -16,9 +16,13 @@ pub const LIGHT_CACHE_CHUNK_SLOTS: usize = LIGHT_CACHE_DIAMETER * LIGHT_CACHE_DI
 const LIGHT_CACHE_DIAMETER_I64: i64 = LIGHT_CACHE_DIAMETER as i64;
 const LIGHT_CACHE_CHUNK_SLOTS_I64: i64 = LIGHT_CACHE_CHUNK_SLOTS as i64;
 const LIGHT_CACHE_SECTION_RADIUS_I64: i64 = LIGHT_CACHE_SECTION_RADIUS as i64;
-const LIGHT_LOCAL_BLOCK_MASK: usize = 15;
-const LIGHT_LOCAL_BLOCK_Z_SHIFT: usize = 4;
-const LIGHT_LOCAL_BLOCK_Y_SHIFT: usize = 8;
+
+const LIGHT_LOCAL_BLOCK_BITS: usize = 4;
+const LIGHT_SECTION_EDGE: usize = 1 << LIGHT_LOCAL_BLOCK_BITS;
+const LIGHT_LOCAL_BLOCK_MASK: usize = LIGHT_SECTION_EDGE - 1;
+const LIGHT_LOCAL_BLOCK_Z_SHIFT: usize = LIGHT_LOCAL_BLOCK_BITS;
+const LIGHT_LOCAL_BLOCK_Y_SHIFT: usize = 2 * LIGHT_LOCAL_BLOCK_BITS;
+
 const LIGHT_ENCODED_HORIZONTAL_BITS: i64 = 6;
 const LIGHT_ENCODED_VERTICAL_BITS: i64 = 16;
 const LIGHT_ENCODED_HORIZONTAL_MASK: i64 = (1 << LIGHT_ENCODED_HORIZONTAL_BITS) - 1;
@@ -27,6 +31,9 @@ const LIGHT_ENCODED_POSITION_MASK: u32 =
     (1 << (LIGHT_ENCODED_HORIZONTAL_BITS * 2 + LIGHT_ENCODED_VERTICAL_BITS)) - 1;
 const LIGHT_ENCODED_Z_SHIFT: u32 = LIGHT_ENCODED_HORIZONTAL_BITS as u32;
 const LIGHT_ENCODED_Y_SHIFT: u32 = (LIGHT_ENCODED_HORIZONTAL_BITS * 2) as u32;
+
+const LIGHT_ENCODED_EDGE_PADDING: usize =
+    (LIGHT_CACHE_DIAMETER * LIGHT_SECTION_EDGE - (1 << LIGHT_ENCODED_HORIZONTAL_BITS)) / 2;
 
 /// `ScalableLux` packed block position used in light propagation queue entries.
 ///
@@ -526,11 +533,11 @@ impl LightCacheLayout {
         let chunk_offset_y = -i64::from(cached_min_section_y);
         let chunk_section_index_offset =
             chunk_index_offset + LIGHT_CACHE_CHUNK_SLOTS_I64 * chunk_offset_y;
-        let center_block_x = i64::from(center_chunk.0.x) * 16 + 7;
-        let center_block_z = i64::from(center_chunk.0.y) * 16 + 7;
-        let encode_offset_x = 31 - center_block_x;
-        let encode_offset_y = -(i64::from(cached_min_section_y) * 16);
-        let encode_offset_z = 31 - center_block_z;
+        let encoded_min_block_x =
+            -chunk_offset_x * LIGHT_SECTION_EDGE as i64 + LIGHT_ENCODED_EDGE_PADDING as i64;
+        let encoded_min_block_z =
+            -chunk_offset_z * LIGHT_SECTION_EDGE as i64 + LIGHT_ENCODED_EDGE_PADDING as i64;
+        let encode_offset_y = -(i64::from(cached_min_section_y) * LIGHT_SECTION_EDGE as i64);
 
         Self {
             center_chunk,
@@ -539,11 +546,11 @@ impl LightCacheLayout {
             cached_section_count: range.section_count() + 2,
             chunk_index_offset,
             chunk_section_index_offset,
-            encode_offset_x,
+            encode_offset_x: -encoded_min_block_x,
             encode_offset_y,
-            encode_offset_z,
-            encoded_min_block_x: center_block_x - 31,
-            encoded_min_block_z: center_block_z - 31,
+            encode_offset_z: -encoded_min_block_z,
+            encoded_min_block_x,
+            encoded_min_block_z,
         }
     }
 
@@ -753,10 +760,47 @@ impl LightCacheLayout {
         )
     }
 
+    /// Resolves an axis neighbor of a block cached by this layout.
+    pub(super) fn cached_propagation_neighbor(
+        self,
+        source: CachedLightBlock,
+        direction: LightAxisDirection,
+    ) -> Option<CachedLightBlock> {
+        let (dx, dy, dz) = direction.offset();
+        let block_pos = source.block_pos.offset(dx, dy, dz);
+        let changed = (source.block_pos.x() ^ block_pos.x())
+            | (source.block_pos.y() ^ block_pos.y())
+            | (source.block_pos.z() ^ block_pos.z());
+        if changed & !(LIGHT_LOCAL_BLOCK_MASK as i32) != 0 {
+            return self.cached_block(block_pos);
+        }
+
+        Some(CachedLightBlock {
+            block_pos,
+            section_slot: source.section_slot,
+            local_index: Self::local_block_index(block_pos),
+        })
+    }
+
     /// Decodes a packed queue position and returns its cache slot data.
     #[must_use]
     pub fn cached_block_from_packed(self, packed: PackedLightBlockPos) -> Option<CachedLightBlock> {
-        self.cached_block(self.decode_block_pos(packed)?)
+        let x = usize::from(packed.encoded_x()) + LIGHT_ENCODED_EDGE_PADDING;
+        let y = usize::from(packed.encoded_y());
+        let z = usize::from(packed.encoded_z()) + LIGHT_ENCODED_EDGE_PADDING;
+        let section_y = y / LIGHT_SECTION_EDGE;
+        if section_y >= self.cached_section_count {
+            return None;
+        }
+        Some(CachedLightBlock {
+            block_pos: self.decode_block_pos(packed)?,
+            section_slot: x / LIGHT_SECTION_EDGE
+                + z / LIGHT_SECTION_EDGE * LIGHT_CACHE_DIAMETER
+                + section_y * LIGHT_CACHE_CHUNK_SLOTS,
+            local_index: (x & LIGHT_LOCAL_BLOCK_MASK)
+                | ((z & LIGHT_LOCAL_BLOCK_MASK) << LIGHT_LOCAL_BLOCK_Z_SHIFT)
+                | ((y & LIGHT_LOCAL_BLOCK_MASK) << LIGHT_LOCAL_BLOCK_Y_SHIFT),
+        })
     }
 
     /// Returns the local light-section index for a block position.

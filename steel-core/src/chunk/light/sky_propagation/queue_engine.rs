@@ -4,6 +4,7 @@ use super::{
     SectionPos, SkyLightPropagationContext, get_light_block_into, get_light_opacity,
     light_occlusion_shape, vanilla_blocks,
 };
+use crate::chunk::light::light_increase_target;
 
 impl SkyLightPropagationContext<'_, '_, '_> {
     pub(super) fn process_delayed_increases(&mut self, entries: &[PackedLightQueueEntry]) {
@@ -262,8 +263,10 @@ impl SkyLightPropagationContext<'_, '_, '_> {
             };
 
             for axis_direction in entry.directions().directions() {
-                let neighbor_pos = Self::offset(source_block.block_pos, axis_direction);
-                let Some(neighbor_block) = self.layout.cached_block(neighbor_pos) else {
+                let Some(neighbor_block) = self
+                    .layout
+                    .cached_propagation_neighbor(source_block, axis_direction)
+                else {
                     continue;
                 };
                 if !self.light.has_non_missing(neighbor_block) {
@@ -275,22 +278,20 @@ impl SkyLightPropagationContext<'_, '_, '_> {
                 }
 
                 let neighbor_state = self.sections.get_block_state(neighbor_block);
-                let Some((target_level, flags)) = Self::target_level(
+                let Some((target_level, flags)) = light_increase_target(
                     entry.level(),
+                    current_level,
                     source_state,
                     neighbor_state,
                     axis_direction.direction(),
                 ) else {
                     continue;
                 };
-                if target_level <= current_level {
-                    continue;
-                }
 
                 self.light.set(neighbor_block, target_level);
                 if target_level > 1 {
                     self.enqueue_increase(
-                        neighbor_pos,
+                        neighbor_block.block_pos,
                         target_level,
                         LightDirectionSet::all_except_opposite(axis_direction),
                         flags,
@@ -357,29 +358,6 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         }
 
         self.perform_light_increase();
-    }
-
-    fn target_level(
-        propagated_level: u8,
-        source_state: Option<BlockStateId>,
-        target_state: BlockStateId,
-        direction: Direction,
-    ) -> Option<(u8, LightQueueFlags)> {
-        let source_state = match source_state {
-            Some(source_state) => source_state,
-            None => Self::air(),
-        };
-        let opacity = get_light_block_into(
-            source_state,
-            target_state,
-            direction,
-            get_light_opacity(target_state),
-        );
-        if opacity == LIGHT_BLOCKED || opacity >= propagated_level {
-            return None;
-        }
-
-        Some((propagated_level - opacity, Self::shape_flags(target_state)))
     }
 
     fn target_level_saturating(
