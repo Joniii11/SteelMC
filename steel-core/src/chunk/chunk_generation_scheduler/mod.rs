@@ -8,17 +8,20 @@
 //! on the generation pool.
 
 mod dag;
+mod features;
 #[cfg(test)]
 mod tests;
 mod tile;
 
 use std::sync::Arc;
 
+use smallvec::SmallVec;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
 use steel_utils::{ChunkPos, locks::SyncMutex};
 
 use self::dag::{DagState, DispatchedJob, FinishedJob};
+use self::tile::LoadFocus;
 #[cfg(test)]
 pub(crate) use self::tile::ReadyStep;
 use crate::chunk::{
@@ -27,6 +30,8 @@ use crate::chunk::{
     chunk_map::ChunkMap,
     status::ChunkStatus,
 };
+use crate::entity::{Entity, EntityMethods as _};
+use crate::world::World;
 
 /// Jobs a worker runs before it goes to the back of the generation pool's queue.
 ///
@@ -45,6 +50,14 @@ enum NextStep {
 /// Drives registered chunks to their target status on the shared generation pool.
 pub(crate) struct ChunkGenerationScheduler {
     state: SyncMutex<DagState>,
+}
+
+pub(crate) struct FeatureLayerDeferral<'a>(&'a ChunkGenerationScheduler);
+
+impl Drop for FeatureLayerDeferral<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().set_feature_layers_deferred(false);
+    }
 }
 
 impl ChunkGenerationScheduler {
@@ -78,9 +91,29 @@ impl ChunkGenerationScheduler {
         self.state.lock().refresh_priority(pos);
     }
 
+    /// Reorder pending loads even when movement leaves their ticket levels unchanged.
+    pub(crate) fn update_load_priorities(&self, world: &World) {
+        let mut centers = SmallVec::<[LoadFocus; 4]>::new();
+        world.players.iter_players(|_, player| {
+            let center = ChunkPos::from_entity_pos(player.position());
+            centers.push(LoadFocus::new(center, player.known_movement()));
+            true
+        });
+        self.state
+            .lock()
+            .set_loading_centers(&centers, world.view_distance);
+    }
+
     /// Removes an unloading chunk.
     pub(crate) fn unregister_chunk(&self, pos: ChunkPos) {
         self.state.lock().unregister(pos);
+    }
+
+    /// Feature layers are admitted against a complete ticket propagation, not a partial batch
+    pub(crate) fn defer_feature_layers(&self) -> FeatureLayerDeferral<'_> {
+        self.state.lock().set_feature_layers_deferred(true);
+
+        FeatureLayerDeferral(self)
     }
 
     /// Returns whether unfinished generation still depends on the chunk at `pos`.

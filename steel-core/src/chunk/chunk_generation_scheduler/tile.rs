@@ -1,22 +1,24 @@
 use std::{array, cmp::Reverse, io, iter, sync::Arc};
 
+use glam::DVec3;
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
-use steel_utils::ChunkPos;
+use steel_utils::{ChunkPos, SectionPos, TICKS_PER_SECOND};
 
+use super::features::QueuedLayer;
 use crate::chunk::{
     chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache,
     chunk_pyramid::GENERATION_PYRAMID, chunk_ticket_manager::ChunkTicketLevel,
     light::LIGHT_CACHE_RADIUS, status::ChunkStatus,
 };
 
-const TILE_SIZE: i32 = 32;
+const TILE_SIZE: i32 = u32::BITS as i32;
 const TILE_LEN: usize = (TILE_SIZE * TILE_SIZE) as usize;
 
 const STRUCTURE_STARTS_RADIUS: i32 = 8;
 const NEIGHBOR_RADIUS: i32 = 1;
 
-const FEATURES_COLOR_PERIOD: i32 = 3;
 const LIGHT_COLOR_PERIOD: i32 = 5;
 
 /// Farthest distance at which one chunk's load can hold up another chunk.
@@ -161,25 +163,104 @@ fn tile_slices(center: ChunkPos, radius: i32) -> impl Iterator<Item = TileSlice>
 
 const fn spatial_color(pos: ChunkPos, status: ChunkStatus) -> u8 {
     let period = match status {
-        ChunkStatus::Features => FEATURES_COLOR_PERIOD,
         ChunkStatus::Light => LIGHT_COLOR_PERIOD,
         _ => return 0,
     };
     (pos.0.x.rem_euclid(period) * period + pos.0.y.rem_euclid(period)) as u8
 }
 
+/// Steel materializes an entire view at once. Order its initial loads using
+/// accepted movement without moving the player's actual tickets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct LoadFocus {
+    center: ChunkPos,
+    ahead: ChunkPos,
+}
+
+impl LoadFocus {
+    pub(super) fn new(center: ChunkPos, movement: DVec3) -> Self {
+        // Look ahead at most one Features dependency halo, so an abrupt turn cannot
+        // put the entire currently visible neighborhood behind distant loads.
+        const LOOKAHEAD_TICKS: i32 = 2 * TICKS_PER_SECOND;
+        const MAX_LOOKAHEAD: i32 = dependency_radius(ChunkStatus::Features);
+        const CHUNK_WIDTH: i32 = SectionPos::section_to_block_coord(1, 0);
+        let offset = |speed: f64| {
+            let chunks = speed * f64::from(LOOKAHEAD_TICKS) / f64::from(CHUNK_WIDTH);
+            (chunks.round() as i32).clamp(-MAX_LOOKAHEAD, MAX_LOOKAHEAD)
+        };
+        let ahead = ChunkPos::new(
+            center.0.x + offset(movement.x),
+            center.0.y + offset(movement.z),
+        );
+        Self { center, ahead }
+    }
+
+    fn priority(self, pos: ChunkPos) -> u32 {
+        // Favor loads along the flight path and across its leading edge.
+        // At rest both projections vanish, leaving ordinary squared distance.
+        const OFF_AXIS_WEIGHT: i32 = 2;
+        let direction = (self.ahead.0 - self.center.0).signum();
+        let delta = pos.0 - self.ahead.0;
+        let along = delta.dot(direction);
+        let across = delta.perp_dot(direction);
+        let off_axis = along.abs().min(across.abs());
+        (delta.length_squared() + OFF_AXIS_WEIGHT * off_axis * off_axis) as u32
+    }
+}
+
+/// Index the players once per changed view. An unrelated Pregen region keeps
+/// its ordinary ordering and pays no per-player distance comparisons.
+#[derive(Default)]
+pub(super) struct LoadPriorities {
+    players: SmallVec<[LoadFocus; 4]>,
+    radius: i32,
+    by_tile: FxHashMap<TileCoord, SmallVec<[LoadFocus; 1]>>,
+}
+
+impl LoadPriorities {
+    pub(super) fn update(&mut self, players: &[LoadFocus], view: u8) -> bool {
+        let halo = ChunkTicketLevel::MAX.raw() - ChunkTicketLevel::ENTITY_TICKING_CHUNK.raw();
+        let radius = i32::from(view) + i32::from(halo);
+        if self.players.as_slice() == players && (players.is_empty() || self.radius == radius) {
+            return false;
+        }
+        self.players.clear();
+        self.players.extend_from_slice(players);
+        self.radius = radius;
+        self.by_tile.clear();
+        for &player in players {
+            for slice in tile_slices(player.center, radius) {
+                self.by_tile.entry(slice.coord).or_default().push(player);
+            }
+        }
+        true
+    }
+
+    pub(super) fn priority(&self, pos: ChunkPos) -> u32 {
+        self.by_tile
+            .get(&tile_coord(pos))
+            .into_iter()
+            .flatten()
+            .filter(|player| chebyshev_distance(pos, player.center) <= self.radius)
+            .map(|player| player.priority(pos))
+            .min()
+            .unwrap_or(u32::MAX)
+    }
+}
+
 /// Priority ordering for runnable generation steps; the smallest runs first.
 ///
 /// Orders player simulation chunks first, then deeper statuses (`Full` down to `Empty`)
-/// so border halos complete before spawning new lower-status work, then load level, then
-/// spatial checkerboard phase so concurrent `Features`/`Light` jobs avoid section contention.
+/// so border halos complete before spawning new lower-status work. Initial loads
+/// near a player inherit player urgency, including their outer dependencies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReadyStep {
     outside_simulation: bool,
     simulation_level: ChunkTicketLevel,
     status: Reverse<ChunkStatus>,
+    priority_level: ChunkTicketLevel,
+    spatial_priority: u32,
     load_level: ChunkTicketLevel,
-    spatial_color: u8,
     x: i32,
     z: i32,
 }
@@ -191,12 +272,19 @@ impl ReadyStep {
         load_level: Option<ChunkTicketLevel>,
         simulation_level: Option<ChunkTicketLevel>,
     ) -> Self {
+        // Full chunks need their outer structure starts before Terrain can run.
+        // Loading the entire interior first would leave every edge waiting.
+        let load_level = match (status, load_level) {
+            (ChunkStatus::Empty, Some(level)) => level.min(ChunkTicketLevel::FULL_CHUNK),
+            (_, level) => level.unwrap_or(ChunkTicketLevel::MAX),
+        };
         Self {
             outside_simulation: simulation_level.is_none(),
             simulation_level: simulation_level.unwrap_or(ChunkTicketLevel::MAX),
             status: Reverse(status),
-            load_level: load_level.unwrap_or(ChunkTicketLevel::MAX),
-            spatial_color: spatial_color(pos, status),
+            priority_level: load_level,
+            load_level,
+            spatial_priority: u32::from(spatial_color(pos, status)),
             x: pos.0.x,
             z: pos.0.y,
         }
@@ -209,6 +297,18 @@ impl ReadyStep {
     pub(super) const fn status(self) -> ChunkStatus {
         self.status.0
     }
+
+    pub(super) fn with_load_priority(mut self, priorities: &LoadPriorities) -> Self {
+        if self.status() == ChunkStatus::Empty {
+            self.spatial_priority = priorities.priority(self.pos());
+            self.priority_level = if self.spatial_priority == u32::MAX {
+                self.load_level
+            } else {
+                self.load_level.min(ChunkTicketLevel::ENTITY_TICKING_CHUNK)
+            };
+        }
+        self
+    }
 }
 
 /// A registered chunk and its progress toward `target_status`.
@@ -220,6 +320,7 @@ pub(super) struct ChunkNode {
     pub(super) contributed_rings: u8,
     pub(super) in_flight_job: Option<u64>,
     pub(super) queued: Option<ReadyStep>,
+    pub(super) queued_feature_layer: Option<QueuedLayer>,
     pub(super) load_error: Option<Arc<io::Error>>,
 }
 
@@ -236,6 +337,7 @@ impl ChunkNode {
             contributed_rings: 0,
             in_flight_job,
             queued: None,
+            queued_feature_layer: None,
             load_error: None,
         }
     }
@@ -262,6 +364,8 @@ impl ChunkNode {
 /// registered, so registering one later starts from the right counts.
 pub(super) struct RegionTile {
     nodes: Option<Box<[Option<ChunkNode>]>>,
+    /// One bit per queued center, to skip empty parts of a conflict window.
+    layer_rows: [u32; TILE_SIZE as usize],
     ring_counts: [[u16; TILE_LEN]; Ring::ALL.len()],
     node_count: u32,
     /// Sum of all ring counters, so an unused tile can be reclaimed.
@@ -272,6 +376,7 @@ impl RegionTile {
     fn new_boxed() -> Box<Self> {
         Box::new(Self {
             nodes: None,
+            layer_rows: [0; TILE_SIZE as usize],
             ring_counts: array::from_fn(|_| [0; TILE_LEN]),
             node_count: 0,
             contribution_count: 0,
@@ -297,11 +402,25 @@ impl RegionTile {
 
     fn take_node(&mut self, index: usize) -> Option<ChunkNode> {
         let node = self.nodes.as_deref_mut()?[index].take()?;
+        if node.queued_feature_layer.is_some() {
+            self.mark_layer(index, false);
+        }
         self.node_count -= 1;
         if self.node_count == 0 {
             self.nodes = None;
         }
         Some(node)
+    }
+
+    fn mark_layer(&mut self, index: usize, queued: bool) {
+        let row = &mut self.layer_rows[index / TILE_SIZE as usize];
+        let bit = 1 << (index % TILE_SIZE as usize);
+        debug_assert_ne!(*row & bit != 0, queued);
+        if queued {
+            *row |= bit;
+        } else {
+            *row &= !bit;
+        }
     }
 
     const fn is_empty(&self) -> bool {
@@ -387,6 +506,66 @@ impl RegionTiles {
             })
     }
 
+    pub(super) fn queue_layer(&mut self, pos: ChunkPos, layer: QueuedLayer) {
+        let index = local_index(pos);
+        let Some(tile) = self.tile_mut(pos) else {
+            unreachable!("queued feature layer lost its tile");
+        };
+        let Some(node) = tile.node_mut(index) else {
+            unreachable!("queued feature layer lost its center");
+        };
+        debug_assert!(node.queued_feature_layer.is_none());
+        node.queued_feature_layer = Some(layer);
+        tile.mark_layer(index, true);
+    }
+
+    pub(super) fn take_layer(&mut self, pos: ChunkPos) -> Option<QueuedLayer> {
+        let tile = self.tile_mut(pos)?;
+        let index = local_index(pos);
+        let layer = tile.node_mut(index)?.queued_feature_layer.take()?;
+        tile.mark_layer(index, false);
+        Some(layer)
+    }
+
+    pub(super) fn for_each_layer_mut(
+        &mut self,
+        center: ChunkPos,
+        radius: i32,
+        mut visit: impl FnMut(&mut QueuedLayer),
+    ) {
+        for slice in tile_slices(center, radius) {
+            let Some(tile) = self.0.get_mut(&slice.coord) else {
+                continue;
+            };
+            let Some(nodes) = tile.nodes.as_deref_mut() else {
+                continue;
+            };
+            let width = TILE_SIZE as usize;
+            let start = local_index(slice.min);
+            let end = local_index(slice.max);
+            let columns = (u32::MAX << (start % width)) & (u32::MAX >> (width - 1 - end % width));
+            let rows = start / width..=end / width;
+            let chunks = &mut nodes[start / width * width..(end / width + 1) * width];
+            for (&bits, nodes) in tile.layer_rows[rows]
+                .iter()
+                .zip(chunks.chunks_exact_mut(width))
+            {
+                let mut row = bits & columns;
+                while row != 0 {
+                    let index = row.trailing_zeros() as usize;
+                    row &= row - 1;
+                    let Some(layer) = nodes[index]
+                        .as_mut()
+                        .and_then(|node| node.queued_feature_layer.as_mut())
+                    else {
+                        unreachable!("queued feature layer missing from tile");
+                    };
+                    visit(layer);
+                }
+            }
+        }
+    }
+
     /// Counts `center` toward `ring`, calling `on_complete` for each position it completes.
     pub(super) fn add_ring_contribution(
         &mut self,
@@ -413,7 +592,7 @@ impl RegionTiles {
         &mut self,
         center: ChunkPos,
         ring: Ring,
-        mut on_broken: impl FnMut(&mut ChunkNode),
+        mut on_broken: impl FnMut(&mut ChunkNode, ChunkPos),
     ) {
         for slice in tile_slices(center, ring.radius()) {
             let Some(tile) = self.0.get_mut(&slice.coord) else {
@@ -425,7 +604,7 @@ impl RegionTiles {
                 if tile.remove_contribution(ring, index)
                     && let Some(node) = tile.node_mut(index)
                 {
-                    on_broken(node);
+                    on_broken(node, pos);
                 }
             });
             if tile.is_empty() {
@@ -527,12 +706,7 @@ mod tests {
     }
 
     #[test]
-    fn features_and_light_spatial_coloring_separates_neighbors() {
-        let features = |x, z| spatial_color(ChunkPos::new(x, z), ChunkStatus::Features);
-        assert_ne!(features(0, 0), features(1, 0));
-        assert_ne!(features(0, 0), features(0, 1));
-        assert_eq!(features(0, 0), features(3, 0));
-
+    fn light_spatial_coloring_separates_neighbors() {
         let light = |x, z| spatial_color(ChunkPos::new(x, z), ChunkStatus::Light);
         assert_ne!(light(0, 0), light(4, 4));
         assert_eq!(light(0, 0), light(5, 0));

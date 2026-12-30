@@ -1129,6 +1129,7 @@ impl ChunkMap {
             let batch = self
                 .scheduling
                 .run_all_updates(world.view_distance, world.simulation_distance);
+            self.generation_scheduler.update_load_priorities(&world);
             timings.ticket_updates = start.elapsed();
             batch
         };
@@ -1183,6 +1184,8 @@ impl ChunkMap {
 
         let scheduled_count = {
             let _span = tracing::trace_span!("lifecycle_commit").entered();
+            let _feature_layers = (!batch.load_changes.is_empty())
+                .then(|| self.generation_scheduler.defer_feature_layers());
             let start = Instant::now();
             let mut scheduled = 0usize;
             for change in batch.load_changes.drain(..) {
