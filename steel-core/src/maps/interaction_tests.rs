@@ -559,6 +559,68 @@ fn completed_search_refreshes_its_origin_chest() {
 }
 
 #[test]
+fn failed_search_retries_without_blocking_shutdown() {
+    use std::{env::temp_dir, fs, sync::Weak, thread, time::Duration};
+
+    use crate::{
+        chunk_saver::RegionPos, server::jobs::ServerJobQueue, test_support::fresh_disk_test_world,
+    };
+
+    const MAX_TICKS: u64 = 5_000;
+
+    init_globals();
+    let path = temp_dir().join(format!("steel-map-retry-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&path).expect("region directory");
+    let region = path.join(RegionPos::new(0, 0).filename());
+    fs::write(&region, []).expect("truncated region");
+    let world = fresh_disk_test_world("map_search_retry", path.to_string_lossy().into_owned());
+    let jobs = Arc::new(ServerJobQueue::new());
+    *world.maps.read().jobs.write() = Arc::downgrade(&jobs);
+
+    let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
+    data.exploration = Some(Exploration::Searching(ExplorationSearch {
+        destinations: Vec::new(),
+        origin: POS,
+        radius: 0,
+        skip_known_structures: true,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    }));
+    let id = world.add_map_data(data);
+    let data = world.get_map_data(id).expect("map data");
+    let tick_until = |done: &dyn Fn() -> bool| {
+        (0..MAX_TICKS).any(|tick| {
+            world.chunk_map.advance_scheduling();
+            jobs.tick(Weak::new(), tick, false);
+            if done() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(1));
+            false
+        })
+    };
+
+    MapItemSavedData::resume_exploration(&data, &world);
+    let search_failed = tick_until(&|| !jobs.has_required_shutdown_work());
+    let retry_is_queued = !jobs.is_empty();
+    let still_searching = matches!(data.lock().exploration, Some(Exploration::Searching(_)));
+
+    fs::remove_file(&region).expect("repair region");
+    let completed = tick_until(&|| matches!(data.lock().exploration, Some(Exploration::NotFound)));
+
+    jobs.cancel_all();
+    world.chunk_map.stop_generation_scheduler();
+    world.chunk_map.task_tracker.close();
+    world
+        .chunk_map
+        .chunk_runtime
+        .block_on(world.chunk_map.task_tracker.wait());
+    fs::remove_dir_all(path).expect("region directory should be removable");
+    assert!(search_failed, "the truncated region must fail the search");
+    assert!(retry_is_queued && still_searching);
+    assert!(completed, "the retry must finish the search");
+}
+
+#[test]
 fn framed_exploration_map_becomes_an_empty_map_without_unpowering_comparators() {
     use steel_registry::blocks::{
         block_state_ext::BlockStateExt, properties::BlockStateProperties,

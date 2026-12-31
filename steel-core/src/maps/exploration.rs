@@ -15,12 +15,20 @@ use steel_registry::{
     structure::StructureRef,
     vanilla_items,
 };
-use steel_utils::{BlockPos, locks::SyncMutex};
+use steel_utils::{BlockPos, TICKS_PER_SECOND, locks::SyncMutex};
 
 use super::{MAP_SIZE, MapItemSavedData, job::MapJob};
-use crate::{inventory::lock::ContainerLockGuard, world::World};
+use crate::{
+    inventory::lock::ContainerLockGuard,
+    server::jobs::{JobPoll, ServerJob, ServerJobContext},
+    world::World,
+};
 
 const TARGET_MARKER_KEY: &str = "+";
+
+/// Wait before the first retry of a failed search. Doubles with each further failure.
+const INITIAL_RETRY_DELAY_TICKS: u32 = 5 * TICKS_PER_SECOND as u32;
+const MAX_RETRY_DELAY_TICKS: u32 = 5 * 60 * TICKS_PER_SECOND as u32;
 
 /// What an exploration map leads to, and where to look for it.
 #[derive(Clone)]
@@ -94,6 +102,10 @@ impl MapItemSavedData {
 
     /// Schedules the remaining work of a map that is still waiting for its target or preview.
     pub(super) fn resume_exploration(data: &Arc<SyncMutex<Self>>, world: &Arc<World>) {
+        Self::spawn_exploration(data, world, INITIAL_RETRY_DELAY_TICKS);
+    }
+
+    fn spawn_exploration(data: &Arc<SyncMutex<Self>>, world: &Arc<World>, retry_delay_ticks: u32) {
         let exploration = match &data.lock().exploration {
             Some(exploration @ (Exploration::Searching(_) | Exploration::Drawing(_))) => {
                 exploration.clone()
@@ -104,11 +116,28 @@ impl MapItemSavedData {
             log::error!("Exploration map search has no server job scheduler");
             return;
         };
+        let retry_jobs = Arc::downgrade(&jobs);
         let data = Arc::clone(data);
         let world = Arc::clone(world);
         jobs.spawn(MapJob::new(async move {
             match exploration {
-                Exploration::Searching(search) => search.run(&world, &data).await?,
+                Exploration::Searching(search) => {
+                    let origin = search.origin;
+                    if let Err(error) = search.run(&world, &data).await {
+                        log::error!(
+                            "Exploration map search from {origin:?} failed, retrying in {} seconds: {error}",
+                            retry_delay_ticks / TICKS_PER_SECOND as u32
+                        );
+                        if let Some(jobs) = retry_jobs.upgrade() {
+                            jobs.spawn(ExplorationRetry {
+                                data,
+                                world,
+                                remaining_ticks: retry_delay_ticks,
+                                delay_ticks: retry_delay_ticks,
+                            });
+                        }
+                    }
+                }
                 Exploration::Drawing(target) => target.draw(&world, &data).await,
                 Exploration::Found { .. } | Exploration::NotFound => {}
             }
@@ -224,9 +253,31 @@ impl MapItemSavedData {
     }
 }
 
+/// Restarts a failed search after a delay.
+///
+/// Shutdown may drop it, because the map keeps its search and resumes it with the server.
+struct ExplorationRetry {
+    data: Arc<SyncMutex<MapItemSavedData>>,
+    world: Arc<World>,
+    remaining_ticks: u32,
+    delay_ticks: u32,
+}
+
+impl ServerJob for ExplorationRetry {
+    fn poll(&mut self, _: &mut ServerJobContext) -> JobPoll {
+        if self.remaining_ticks > 0 {
+            self.remaining_ticks -= 1;
+            return JobPoll::Pending;
+        }
+        let next_delay = (self.delay_ticks * 2).min(MAX_RETRY_DELAY_TICKS);
+        MapItemSavedData::spawn_exploration(&self.data, &self.world, next_delay);
+        JobPoll::Finished
+    }
+}
+
 impl ExplorationSearch {
-    /// Finds the target and draws the map. On an error the map keeps its search, which starts
-    /// again with the server.
+    /// Finds the target and draws the map. On an error the map keeps its search, so it can be
+    /// retried.
     async fn run(
         self,
         world: &Arc<World>,
