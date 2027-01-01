@@ -3,7 +3,7 @@ use std::io;
 use rustc_hash::FxHashMap;
 
 use steel_utils::{ChunkPos, Identifier};
-use steel_worldgen::structure::start::ExplorationClaimId;
+use steel_worldgen::structure::start::{ExplorationClaimId, StructureStartReferences};
 
 use super::{ChunkStorage, PersistentChunk, PersistentStructureStart};
 use crate::chunk::status::ChunkStatus;
@@ -12,7 +12,7 @@ use crate::chunk::status::ChunkStatus;
 /// This snapshot does not construct chunk sections, entities, or structure pieces.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ChunkStructureInfo {
-    starts: FxHashMap<Identifier, (i32, Option<ExplorationClaimId>)>,
+    starts: FxHashMap<Identifier, StructureStartReferences>,
 }
 
 impl ChunkStructureInfo {
@@ -37,7 +37,10 @@ impl ChunkStructureInfo {
                 .map(|start| {
                     (
                         start.structure.clone(),
-                        (start.references, start.exploration_claim),
+                        StructureStartReferences {
+                            count: start.references,
+                            exploration_claim: start.exploration_claim,
+                        },
                     )
                 })
                 .collect(),
@@ -47,17 +50,18 @@ impl ChunkStructureInfo {
     /// Whether a valid start satisfies the requested reference constraint.
     #[must_use]
     pub fn contains(&self, structure: &Identifier, require_unreferenced: bool) -> bool {
-        self.starts
-            .get(structure)
-            .is_some_and(|(references, _)| !require_unreferenced || *references == 0)
+        self.matches_search(structure, require_unreferenced, None)
     }
 
-    /// whether a search can reserve this start or recover its own reservation
-    #[must_use]
-    pub fn can_claim(&self, structure: &Identifier, claim: ExplorationClaimId) -> bool {
+    pub(crate) fn matches_search(
+        &self,
+        structure: &Identifier,
+        require_unreferenced: bool,
+        claim: Option<ExplorationClaimId>,
+    ) -> bool {
         self.starts
             .get(structure)
-            .is_some_and(|(references, owner)| *references == 0 || *owner == Some(claim))
+            .is_some_and(|references| references.matches_search(require_unreferenced, claim))
     }
 }
 

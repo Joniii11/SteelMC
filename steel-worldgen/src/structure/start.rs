@@ -10,10 +10,46 @@ use steel_utils::{BlockPos, BoundingBox, ChunkPos, Identifier};
 use crate::structure::StructurePiece;
 
 const UUID_SIZE_BYTES: usize = 16;
+const MAX_STRUCTURE_REFERENCES: i32 = 1;
 
 /// uuid identifying an exploration search across retries and restarts
 #[derive(Debug, Clone, Copy, PartialEq, Eq, SchemaRead, SchemaWrite)]
 pub struct ExplorationClaimId(pub [u8; UUID_SIZE_BYTES]);
+
+/// ref data needed to select or reserve a structure start for a map
+#[derive(Debug, PartialEq, Eq)]
+pub struct StructureStartReferences {
+    /// num of refs added by map or locate searches
+    pub count: i32,
+    /// search that owns the existing destination reservation
+    pub exploration_claim: Option<ExplorationClaimId>,
+}
+
+impl StructureStartReferences {
+    /// uses the zerocount filter from mc structure presence cache
+    #[must_use]
+    pub fn matches_search(
+        &self,
+        require_unreferenced: bool,
+        claim: Option<ExplorationClaimId>,
+    ) -> bool {
+        !require_unreferenced || self.count == 0 || self.is_claimed_by(claim)
+    }
+
+    /// whether a search can reserve this start or recover its own reservation
+    #[must_use]
+    pub fn can_claim(&self, claim: Option<ExplorationClaimId>) -> bool {
+        self.can_be_referenced() || self.is_claimed_by(claim)
+    }
+
+    const fn can_be_referenced(&self) -> bool {
+        self.count < MAX_STRUCTURE_REFERENCES
+    }
+
+    fn is_claimed_by(&self, claim: Option<ExplorationClaimId>) -> bool {
+        claim.is_some() && self.exploration_claim == claim
+    }
+}
 
 /// A structure start placed in a chunk. Vanilla's `StructureStart` - invalid (empty)
 /// starts are not stored.
@@ -44,10 +80,19 @@ pub struct StructureStart {
 }
 
 impl StructureStart {
+    /// ref metadata used during a map search
+    #[must_use]
+    pub const fn reference_state(&self) -> StructureStartReferences {
+        StructureStartReferences {
+            count: self.references,
+            exploration_claim: self.exploration_claim,
+        }
+    }
+
     /// Whether map location may create another reference to this start.
     #[must_use]
     pub const fn can_be_referenced(&self) -> bool {
-        self.references < 1
+        self.reference_state().can_be_referenced()
     }
 
     /// Records a map/locate claim, distinct from per-chunk structure references.

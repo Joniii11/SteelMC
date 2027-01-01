@@ -60,10 +60,7 @@ impl SavedStructureInfo {
         claim: Option<ExplorationClaimId>,
     ) -> Option<bool> {
         match self {
-            Self::Known(info) => Some(match (require_unreferenced, claim) {
-                (true, Some(claim)) => info.can_claim(key, claim),
-                _ => info.contains(key, require_unreferenced),
-            }),
+            Self::Known(info) => Some(info.matches_search(key, require_unreferenced, claim)),
             _ => None,
         }
     }
@@ -120,11 +117,9 @@ impl MapStructureSearch {
 
         Some(chunk.structure_starts().get(key).is_some_and(|start| {
             !start.pieces.is_empty()
-                && (!self.create_reference
-                    || start.references == 0
-                    || self
-                        .claim
-                        .is_some_and(|claim| start.exploration_claim == Some(claim)))
+                && start
+                    .reference_state()
+                    .matches_search(self.create_reference, self.claim)
         }))
     }
 

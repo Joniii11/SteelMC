@@ -27,9 +27,7 @@ impl ClaimTarget {
     fn matches(self, start: &StructureStart) -> bool {
         match self {
             Self::Destination(claim) => {
-                !start.pieces.is_empty()
-                    && (start.can_be_referenced()
-                        || claim.is_some_and(|claim| start.exploration_claim == Some(claim)))
+                !start.pieces.is_empty() && start.reference_state().can_claim(claim)
             }
             Self::Origin(pos) => start
                 .bounding_box
