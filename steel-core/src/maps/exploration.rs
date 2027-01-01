@@ -6,7 +6,11 @@
 //! menu, or the next time it is carried or framed. It is discarded if the search
 //! finds no target.
 
-use std::{borrow::Cow, io, slice, sync::Arc};
+use std::{
+    borrow::Cow,
+    io, slice,
+    sync::{Arc, Weak},
+};
 
 use smallvec::SmallVec;
 use text_components::{TextComponent, translation::TranslatedMessage};
@@ -97,6 +101,7 @@ impl Exploration {
 pub(crate) struct ExplorationFailureNotice;
 
 impl ExplorationFailureNotice {
+    #[expect(clippy::unused_self, reason = "Sending consumes the deferred notice")]
     pub(crate) fn send(self, player: &Player) {
         player.send_action_bar(TextComponent::const_plain(
             "No destination found for this exploration map.",
@@ -244,7 +249,7 @@ impl MapItemSavedData {
             data.set_exploration(Exploration::NotFound);
             data.exploration_viewers
                 .iter()
-                .filter_map(|viewer| viewer.upgrade())
+                .filter_map(Weak::upgrade)
                 .collect::<Vec<_>>()
         };
         for session in sessions {

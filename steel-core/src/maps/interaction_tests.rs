@@ -2,6 +2,7 @@ use std::{io::Cursor, sync::Arc};
 
 use glam::DVec3;
 use simdnbt::{borrow::read_compound, owned::NbtCompound};
+use smallvec::SmallVec;
 use text_components::{Modifier, TextComponent, resolving::NoResolutor};
 
 use steel_registry::{
@@ -359,7 +360,7 @@ fn carried_exploration_map_stays_blank_until_its_search_ends() {
     assert!(world.players.insert(Arc::clone(&player)));
     let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 0, true, true, world.key.clone());
     data.exploration = Some(Exploration::searching(ExplorationSearch {
-        destinations: Default::default(),
+        destinations: SmallVec::default(),
         origin: POS,
         radius: 0,
         skip_known_structures: false,
@@ -440,7 +441,7 @@ fn open_menu_refreshes_completed_exploration_maps() {
 
     let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
     data.exploration = Some(Exploration::searching(ExplorationSearch {
-        destinations: Default::default(),
+        destinations: SmallVec::default(),
         origin: POS,
         radius: 0,
         skip_known_structures: false,
@@ -524,7 +525,7 @@ fn open_menu_refreshes_completed_exploration_maps() {
 
 #[test]
 fn failed_search_notifies_the_viewer_and_clears_its_origin_chest_slot() {
-    use std::{slice, sync::Weak};
+    use std::{mem, slice, sync::Weak};
 
     use smallvec::smallvec;
 
@@ -561,7 +562,7 @@ fn failed_search_notifies_the_viewer_and_clears_its_origin_chest_slot() {
 
     let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
     data.exploration = Some(Exploration::searching(ExplorationSearch {
-        destinations: Default::default(),
+        destinations: SmallVec::default(),
         origin: POS,
         radius: 0,
         skip_known_structures: false,
@@ -589,7 +590,7 @@ fn failed_search_notifies_the_viewer_and_clears_its_origin_chest_slot() {
         CHEST_SLOTS,
     );
     let packet_ids = || {
-        std::mem::take(&mut *packets.lock())
+        mem::take(&mut *packets.lock())
             .into_iter()
             .map(|packet| {
                 let mut reader = Cursor::new(packet.encoded_data.as_slice());
@@ -639,7 +640,7 @@ fn failed_search_retries_without_blocking_shutdown() {
 
     let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
     data.exploration = Some(Exploration::searching(ExplorationSearch {
-        destinations: Default::default(),
+        destinations: SmallVec::default(),
         origin: POS,
         radius: 0,
         skip_known_structures: true,

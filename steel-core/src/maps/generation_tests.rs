@@ -1,4 +1,5 @@
 use std::{
+    array,
     env::temp_dir,
     fs,
     future::{Future, poll_fn},
@@ -517,6 +518,10 @@ fn profile_exploration_map_stages() {
         .expect("map profile");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps generation, interruption, and reload assertions in one end-to-end scenario"
+)]
 fn run_generation_and_reload() {
     let fixture: VanillaFixture =
         serde_json::from_str(include_str!("../../test_assets/structure_starts.json"))
@@ -719,7 +724,7 @@ async fn reserve_destination_before_publishing(
     scale: i8,
 ) -> ItemStack {
     let structures = [&*vanilla_structures::STRUCTURE_BURIED_TREASURE];
-    let [(first, first_claim), (second, second_claim)] = std::array::from_fn(|_| {
+    let [(first, first_claim), (second, second_claim)] = array::from_fn(|_| {
         let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
 
         MapItemSavedData::start_exploration(
