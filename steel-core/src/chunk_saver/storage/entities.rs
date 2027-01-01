@@ -10,25 +10,8 @@ use steel_utils::nbt::NbtValueInput as _;
 
 use super::*;
 use crate::entity::clamp_loaded_entity_position;
+use crate::entity::entity::{dvec3_from_nbt_double_list, read_nbt_float_rotation};
 use crate::entity::prelude::*;
-
-fn nbt_bool(value: bool) -> NbtTag {
-    NbtTag::Byte(i8::from(value))
-}
-
-fn read_nbt_dvec3(nbt: &BorrowedNbtCompoundView<'_, '_>, key: &str) -> Option<DVec3> {
-    let doubles = nbt.list(key)?.doubles()?;
-    Some(DVec3::new(
-        *doubles.first()?,
-        *doubles.get(1)?,
-        *doubles.get(2)?,
-    ))
-}
-
-fn read_nbt_rotation(nbt: &BorrowedNbtCompoundView<'_, '_>, key: &str) -> Option<(f32, f32)> {
-    let floats = nbt.list(key)?.floats()?;
-    Some((*floats.first()?, *floats.get(1)?))
-}
 
 fn insert_short_or_int(nbt: &mut NbtCompound, key: &str, value: i32) {
     if let Ok(short) = i16::try_from(value) {
@@ -86,8 +69,9 @@ impl PersistentEntity {
         let Ok(borrowed) = read_borrowed_compound(&mut Cursor::new(&self.nbt_data)) else {
             return [0.0, 0.0];
         };
-        let (yaw, pitch) = read_nbt_rotation(&BorrowedNbtCompoundView::from(&borrowed), "Rotation")
-            .unwrap_or((0.0, 0.0));
+        let (yaw, pitch) =
+            read_nbt_float_rotation(&BorrowedNbtCompoundView::from(&borrowed), "Rotation")
+                .unwrap_or((0.0, 0.0));
         [yaw, pitch]
     }
 
@@ -100,7 +84,9 @@ impl PersistentEntity {
         let Ok(borrowed) = read_borrowed_compound(&mut Cursor::new(&self.nbt_data)) else {
             return [0.0, 0.0, 0.0];
         };
-        read_nbt_dvec3(&BorrowedNbtCompoundView::from(&borrowed), "Motion")
+        BorrowedNbtCompoundView::from(&borrowed)
+            .list("Motion")
+            .and_then(dvec3_from_nbt_double_list)
             .unwrap_or(DVec3::ZERO)
             .to_array()
     }
@@ -195,10 +181,10 @@ impl ChunkStorage {
         }
         insert_short_or_int(nbt, "Air", save_data.air_supply);
         if on_ground {
-            nbt.insert("OnGround", nbt_bool(true));
+            nbt.insert("OnGround", true);
         }
         if save_data.invulnerable {
-            nbt.insert("Invulnerable", nbt_bool(true));
+            nbt.insert("Invulnerable", true);
         }
         if save_data.portal_cooldown != 0 {
             nbt.insert("PortalCooldown", save_data.portal_cooldown);
@@ -207,22 +193,22 @@ impl ChunkStorage {
             nbt.insert("CustomName", custom_name.to_codec_nbt());
         }
         if save_data.custom_name_visible {
-            nbt.insert("CustomNameVisible", nbt_bool(true));
+            nbt.insert("CustomNameVisible", true);
         }
         if save_data.silent {
-            nbt.insert("Silent", nbt_bool(true));
+            nbt.insert("Silent", true);
         }
         if save_data.no_gravity {
-            nbt.insert("NoGravity", nbt_bool(true));
+            nbt.insert("NoGravity", true);
         }
         if save_data.glowing {
-            nbt.insert("Glowing", nbt_bool(true));
+            nbt.insert("Glowing", true);
         }
         if fire_freeze.ticks_frozen() != 0 {
             nbt.insert("TicksFrozen", fire_freeze.ticks_frozen());
         }
         if fire_freeze.has_visual_fire() {
-            nbt.insert("HasVisualFire", nbt_bool(true));
+            nbt.insert("HasVisualFire", true);
         }
         if !save_data.tags.is_empty() {
             nbt.insert(
@@ -542,8 +528,11 @@ impl ChunkStorage {
         use uuid::Uuid;
 
         let stored_pos = DVec3::new(persistent.pos[0], persistent.pos[1], persistent.pos[2]);
-        let mut velocity = read_nbt_dvec3(nbt, "Motion").unwrap_or(DVec3::ZERO);
-        let rotation = read_nbt_rotation(nbt, "Rotation").unwrap_or((0.0, 0.0));
+        let mut velocity = nbt
+            .list("Motion")
+            .and_then(dvec3_from_nbt_double_list)
+            .unwrap_or(DVec3::ZERO);
+        let rotation = read_nbt_float_rotation(nbt, "Rotation").unwrap_or((0.0, 0.0));
         let uuid = Uuid::from_bytes(persistent.uuid);
 
         if !stored_pos.x.is_finite() || !stored_pos.y.is_finite() || !stored_pos.z.is_finite() {
