@@ -428,6 +428,17 @@ impl ChunkMap {
             .is_some_and(|holder| !holder.is_status_disallowed(ChunkStatus::Full))
     }
 
+    /// Confirms absence of a holder and saved data without disk I/O.
+    pub(crate) fn is_chunk_known_absent(&self, pos: ChunkPos) -> bool {
+        // A holder can be between the active and unloading maps during a source phase.
+        let Some(_source_phase_guard) = self.source_phase_guard.try_lock() else {
+            return false;
+        };
+        !self.chunks.contains_sync(&pos)
+            && !self.unloading_chunks.contains_sync(&pos)
+            && self.storage.is_chunk_known_absent(pos)
+    }
+
     /// Executes a function with access to a fully loaded chunk.
     /// Returns `None` if the chunk is not loaded or not at Full status.
     pub fn with_full_chunk<F, R>(&self, pos: ChunkPos, f: F) -> Option<R>

@@ -55,6 +55,7 @@ use crate::{
 mod lookahead;
 
 const ORIGIN_PLACEMENT_RADIUS: i32 = 0;
+const DIRECT_MAP_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
 struct VanillaFixture {
@@ -446,6 +447,78 @@ fn generated_exploration_map_and_structure_claims_survive_save_reload() {
 }
 
 #[test]
+fn read_only_map_search_finds_fresh_treasure_without_loading_chunk() {
+    thread::Builder::new()
+        .stack_size(DEBUG_STACK_SIZE)
+        .spawn(|| {
+            let fixture: VanillaFixture =
+                serde_json::from_str(include_str!("../../test_assets/structure_starts.json"))
+                    .expect("extracted vanilla structures");
+            let (target_chunk, target) = fixture.buried_treasure();
+            let target_chunk = ChunkPos::new(target_chunk.x, target_chunk.z);
+            let test = MapWorld::new(fixture.seed, 1);
+            let origin = BlockPos::new(
+                target.bounding_box.min_x,
+                target.bounding_box.min_y,
+                target.bounding_box.min_z,
+            );
+            test.runtime.block_on(async {
+                let structures = [&*vanilla_structures::STRUCTURE_BURIED_TREASURE];
+                let found = timeout(
+                    DIRECT_MAP_LOOKUP_TIMEOUT,
+                    test.world.find_nearest_map_structure(
+                        &structures,
+                        origin,
+                        ORIGIN_PLACEMENT_RADIUS,
+                        false,
+                    ),
+                )
+                .await
+                .expect("read-only search must complete without chunk scheduling")
+                .expect("structure search")
+                .expect("fresh treasure");
+                assert_eq!((found.x(), found.z()), (origin.x(), origin.z()));
+                test.world.chunk_map.advance_scheduling();
+                assert!(!test.world.chunk_map.chunks.contains_sync(&target_chunk));
+                assert!(
+                    !test
+                        .world
+                        .chunk_map
+                        .unloading_chunks
+                        .contains_sync(&target_chunk)
+                );
+
+                let loaded = test
+                    .drive(MapChunk::load(
+                        &test.world,
+                        target_chunk,
+                        ChunkStatus::StructureStarts,
+                    ))
+                    .await
+                    .expect("generate the same chunk through the normal scheduler");
+                let chunk = loaded
+                    .holder
+                    .try_chunk(ChunkStatus::StructureStarts)
+                    .expect("starts");
+                assert!(
+                    chunk
+                        .structure_starts()
+                        .get(&structures[0].key)
+                        .is_some_and(|start| !start.pieces.is_empty())
+                );
+                drop(loaded);
+                test.stop_generation().await;
+            });
+            let root = test.root.clone();
+            drop(test);
+            fs::remove_dir_all(root).expect("remove test world");
+        })
+        .expect("map test thread")
+        .join()
+        .expect("map generation test");
+}
+
+#[test]
 fn map_search_skips_chunk_load_for_incompatible_biome() {
     use crate::worldgen::generator::ChunkGenerator;
 
@@ -581,11 +654,18 @@ fn profile_exploration_map_stages() {
                     test.world.chunk_map.chunks.len()
                 );
                 assert!(data.lock().colors().iter().any(|color| *color != 0));
-                test.profile_saved_structure_lookups(
-                    origin,
-                    ChunkPos::new(target_chunk.x, target_chunk.z),
-                )
-                .await;
+                let target_chunk = ChunkPos::new(target_chunk.x, target_chunk.z);
+                let loaded = test
+                    .drive(MapChunk::load(
+                        &test.world,
+                        target_chunk,
+                        ChunkStatus::StructureStarts,
+                    ))
+                    .await
+                    .expect("generate the start for the saved structure profile");
+                drop(loaded);
+                test.profile_saved_structure_lookups(origin, target_chunk)
+                    .await;
                 test.stop_generation().await;
             });
             let root = test.root.clone();

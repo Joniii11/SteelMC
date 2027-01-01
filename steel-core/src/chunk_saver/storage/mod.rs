@@ -532,6 +532,14 @@ impl ChunkStorage {
         self.write_queued_sync(pos)
     }
 
+    /// Confirms absence of a saved snapshot without disk I/O.
+    pub(crate) fn is_chunk_known_absent(&self, pos: ChunkPos) -> bool {
+        match self {
+            Self::Disk(rm) => rm.is_chunk_known_absent(pos),
+            Self::RamOnly(ram) => !ram.chunk_exists_sync(pos),
+        }
+    }
+
     /// Acquires a chunk synchronously for loading.
     pub fn acquire_chunk_sync(&self, pos: ChunkPos) -> io::Result<bool> {
         match self {

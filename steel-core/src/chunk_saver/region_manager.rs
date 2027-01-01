@@ -120,6 +120,10 @@ impl RegionManager {
         self.queue.len()
     }
 
+    pub(super) fn is_chunk_known_absent(&self, pos: ChunkPos) -> bool {
+        !self.queue.contains(pos) && self.core.is_entry_absent_cached(pos)
+    }
+
     fn encode_chunk(prepared: &PreparedChunkSave) -> io::Result<(Vec<u8>, u8)> {
         let has_structures = prepared
             .persistent

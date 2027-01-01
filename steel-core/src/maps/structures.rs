@@ -132,20 +132,32 @@ impl MapStructureSearch {
             if known == Some(true) && !self.create_reference {
                 return Ok(true);
             }
-            if known.is_none()
-                && !matches!(saved, SavedStructureInfo::LoadRequired)
-                && !self
+            if known.is_none() && !matches!(saved, SavedStructureInfo::LoadRequired) {
+                let can_generate = self
                     .world
                     .can_generate_structure_candidate(&self.plan, candidate)
-                    .await?
-            {
-                let Some(holder) = self.world.structure_start_holder(candidate.chunk_pos) else {
-                    return Ok(false);
-                };
-                match self.known_presence(&holder, key) {
-                    Some(true) if !self.create_reference => return Ok(true),
-                    Some(false) => continue,
-                    _ => {}
+                    .await?;
+                if can_generate
+                    && !self.create_reference
+                    && self
+                        .world
+                        .chunk_map
+                        .is_chunk_known_absent(candidate.chunk_pos)
+                {
+                    // Vanilla materializes the chunk here. A fresh, read-only lookup can
+                    // return the same position from the deterministic generation probe.
+                    return Ok(true);
+                }
+                if !can_generate {
+                    let Some(holder) = self.world.structure_start_holder(candidate.chunk_pos)
+                    else {
+                        return Ok(false);
+                    };
+                    match self.known_presence(&holder, key) {
+                        Some(true) if !self.create_reference => return Ok(true),
+                        Some(false) => continue,
+                        _ => {}
+                    }
                 }
             }
             if loaded.is_none() {
