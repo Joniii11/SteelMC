@@ -12,7 +12,7 @@ use quote::{format_ident, quote};
 use serde::de::DeserializeOwned;
 
 use crate::DATAPACK_ROOT;
-use model::LootTable;
+use model::{LootTable, Modifier};
 
 mod conditions;
 mod entries;
@@ -41,7 +41,13 @@ impl Compiler {
         });
     }
 
-    fn decorated_output(modifier: &Ident, body: TokenStream) -> TokenStream {
+    fn decorated_output(&mut self, modifier: Option<&Modifier>, body: TokenStream) -> TokenStream {
+        let Some(modifier) = modifier else {
+            return body;
+        };
+
+        let modifier = self.modifier(modifier);
+
         quote! { with_modifier(ctx, output, #modifier, |ctx, output| { #body }) }
     }
 
@@ -85,21 +91,23 @@ impl Compiler {
             .iter()
             .map(|pool| self.pool(pool))
             .collect::<Vec<_>>();
-        let modifier = self.modifier(table.modifier.as_ref());
         let name = self.name("table");
         let calls = pools
             .iter()
             .map(|pool| quote! { #pool(ctx, output) })
             .collect::<Vec<_>>();
-        let body = Self::decorated_output(
-            &modifier,
+
+        let body = self.decorated_output(
+            table.modifier.as_ref(),
             quote! {
                 let _ = (&ctx, &output);
                 #(#calls?;)*
                 Ok(())
             },
         );
+
         self.output_function(&name, body);
+
         name
     }
 }
@@ -152,7 +160,6 @@ pub(crate) fn build() -> TokenStream {
         mod tables {
             use super::{LootContext, ItemStack, vanilla_items, RegistryExt, BlockStateExt, REGISTRY, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
             use crate::loot::{LootCandidate, LootOutput, OperationResult, with_modifier};
-            const fn identity(_: &mut LootContext<'_>, _: &mut ItemStack) -> OperationResult<()> { Ok(()) }
             #definitions
             pub(super) fn register(registry: &mut LootTableBehaviorRegistry) { #(#registrations)* }
         }

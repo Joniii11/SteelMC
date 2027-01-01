@@ -32,10 +32,7 @@ pub use exploration_map::ExplorationMap;
 pub use set_name::SetName;
 
 impl Compiler {
-    pub(super) fn modifier(&mut self, modifier: Option<&Modifier>) -> Ident {
-        let Some(modifier) = modifier else {
-            return Ident::new("identity", proc_macro2::Span::call_site());
-        };
+    pub(super) fn modifier(&mut self, modifier: &Modifier) -> Ident {
         let name = self.name("modifier");
         let body = self.modifier_body(modifier);
         self.definitions.extend(quote! {
@@ -54,7 +51,7 @@ impl Compiler {
                 let functions = modifiers
                     .iter()
                     .map(|modifier| {
-                        let function = self.modifier(Some(modifier));
+                        let function = self.modifier(modifier);
                         quote! { #function(ctx, item) }
                     })
                     .collect::<Vec<_>>();

@@ -71,10 +71,9 @@ impl Compiler {
             .iter()
             .map(|entry| self.entry(entry).into_statements())
             .collect::<Vec<_>>();
-        let modifier = self.modifier(pool.modifier.as_ref());
         let name = self.name("pool");
-        let body = Self::decorated_output(
-            &modifier,
+        let body = self.decorated_output(
+            pool.modifier.as_ref(),
             quote! {
                         let rolls = #rolls;
                         let bonus = #bonus;
@@ -95,7 +94,7 @@ impl Compiler {
         let (condition_input, modifier_input) = entry.decorations();
         let mut expansion = entry.compile_expansion(self);
         if let Some(modifier) = modifier_input {
-            let modifier = self.modifier(Some(modifier));
+            let modifier = self.modifier(modifier);
             expansion = expansion.with_modifier(&modifier);
         }
         if let Some(condition) = condition_input {

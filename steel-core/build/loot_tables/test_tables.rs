@@ -175,7 +175,6 @@ pub(super) fn build() -> TokenStream {
             mod tables {
                 use super::*;
                 use crate::loot::{LootCandidate, LootOutput, OperationResult, with_modifier};
-                const fn identity(_: &mut LootContext<'_>, _: &mut ItemStack) -> OperationResult<()> { Ok(()) }
                 #definitions
                 pub(super) fn register(registry: &mut LootTableBehaviorRegistry) { #(#registrations)* }
             }
