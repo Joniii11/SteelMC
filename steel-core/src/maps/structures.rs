@@ -22,7 +22,7 @@ use lookahead::MapStructureLookahead;
 
 pub(super) struct MapStructureSearch {
     world: Arc<World>,
-    plan: StructureLocatePlan,
+    plan: Arc<StructureLocatePlan>,
     origin: BlockPos,
     create_reference: bool,
     claim: Option<ExplorationClaimId>,
@@ -76,25 +76,11 @@ impl MapStructureSearch {
     ) -> Self {
         Self {
             world: Arc::clone(world),
-            plan,
+            plan: Arc::new(plan),
             origin,
             create_reference,
             claim,
         }
-    }
-
-    fn current_structure_chunk(&self, pos: ChunkPos) -> Option<Arc<ChunkHolder>> {
-        for chunks in [
-            &self.world.chunk_map.chunks,
-            &self.world.chunk_map.unloading_chunks,
-        ] {
-            if let Some(holder) = chunks.read_sync(&pos, |_, holder| Arc::clone(holder))
-                && holder.try_chunk(ChunkStatus::StructureStarts).is_some()
-            {
-                return Some(holder);
-            }
-        }
-        None
     }
 
     fn known_presence(&self, holder: &ChunkHolder, key: &Identifier) -> Option<bool> {
@@ -121,16 +107,21 @@ impl MapStructureSearch {
         let mut loaded: Option<MapChunk> = None;
         let mut saved = SavedStructureInfo::Unqueried;
         for key in structures {
-            let mut known = self
-                .current_structure_chunk(candidate.chunk_pos)
-                .and_then(|holder| self.known_presence(&holder, key));
+            let mut known = if let Some(loaded) = &loaded {
+                self.known_presence(&loaded.holder, key)
+            } else {
+                self.world
+                    .structure_start_holder(candidate.chunk_pos)
+                    .and_then(|holder| self.known_presence(&holder, key))
+            };
             if known.is_none() && loaded.is_none() {
                 if matches!(saved, SavedStructureInfo::Unqueried) {
                     saved = SavedStructureInfo::read(&self.world, candidate.chunk_pos).await;
                 }
                 // A chunk may have finished loading or been claimed during disk I/O.
                 known = self
-                    .current_structure_chunk(candidate.chunk_pos)
+                    .world
+                    .structure_start_holder(candidate.chunk_pos)
                     .and_then(|holder| self.known_presence(&holder, key))
                     .or_else(|| saved.presence(key, self.create_reference, self.claim));
             }
@@ -141,19 +132,20 @@ impl MapStructureSearch {
             if known == Some(true) && !self.create_reference {
                 return Ok(true);
             }
-            if known.is_none() && !matches!(saved, SavedStructureInfo::LoadRequired) {
-                let generator = self
+            if known.is_none()
+                && !matches!(saved, SavedStructureInfo::LoadRequired)
+                && !self
                     .world
-                    .chunk_map
-                    .world_gen_context
-                    .generator
-                    .structure_generator()
-                    .ok_or_else(|| io::Error::other("structure search lost its generator"))?;
-                if !generator
-                    .locate_candidate_is_structure_chunk(&self.plan, candidate)
-                    .ok_or_else(|| io::Error::other("structure candidate lost its placement"))?
-                {
+                    .can_generate_structure_candidate(&self.plan, candidate)
+                    .await?
+            {
+                let Some(holder) = self.world.structure_start_holder(candidate.chunk_pos) else {
                     return Ok(false);
+                };
+                match self.known_presence(&holder, key) {
+                    Some(true) if !self.create_reference => return Ok(true),
+                    Some(false) => continue,
+                    _ => {}
                 }
             }
             if loaded.is_none() {

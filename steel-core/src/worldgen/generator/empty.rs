@@ -1,7 +1,6 @@
 use steel_registry::{RegistryEntry as _, biome::BiomeRef, vanilla_biomes};
-use steel_utils::BlockPos;
-use steel_utils::ChunkPos;
 use steel_utils::random::RandomSource;
+use steel_utils::{BlockPos, ChunkPos, Identifier};
 use steel_worldgen::biomes::BiomeSourceKind;
 use steel_worldgen::noise::Beardifier;
 
@@ -60,6 +59,16 @@ impl ChunkGenerator for EmptyChunkGenerator {
     }
 
     fn create_structures(&self, _chunk: &Chunk) {}
+
+    fn can_generate_structure_for_locate(
+        &self,
+        _pos: ChunkPos,
+        _min_y: i32,
+        _height: i32,
+        _structures: &[Identifier],
+    ) -> bool {
+        false
+    }
 
     fn create_noise_biomes(&self, chunk: &Chunk) -> NoiseBiomeChunk {
         NoiseBiomeChunk::uniform(

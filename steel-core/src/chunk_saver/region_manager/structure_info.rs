@@ -66,6 +66,9 @@ impl RegionManager {
                 copy.status,
             ));
         }
+        if self.core.is_entry_absent_cached(pos) {
+            return Ok(None);
+        }
         let manager = self.clone();
         let (compressed, status) =
             match run_blocking_io(move || manager.structure_payload_sync(pos)).await? {

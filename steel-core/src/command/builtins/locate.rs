@@ -9,6 +9,7 @@ use text_components::{
     translation::Translation,
 };
 use tokio::{sync::oneshot, task::JoinHandle};
+use tokio_util::task::AbortOnDropHandle;
 
 use steel_registry::{REGISTRY, poi::PoiTypeRef};
 use steel_utils::{BlockPos, Identifier, translations};
@@ -31,7 +32,7 @@ use crate::{
     world::World,
     worldgen::{
         generator::ChunkGenerator,
-        structure::{StructureLocateCandidate, StructureLocatePlan},
+        structure::{StructureCandidateCheck, StructureLocateCandidate, StructureLocatePlan},
     },
 };
 
@@ -230,7 +231,7 @@ fn start_structure_search(
         source: context.source().clone(),
         world: Arc::clone(world),
         query: query.clone(),
-        plan,
+        plan: Arc::new(plan),
         origin: BlockPos::from(context.source().position()),
         phase: LocatePhase::Start,
         pending: None,
@@ -254,15 +255,33 @@ struct LocatedStructure {
     distance_sqr: i64,
 }
 
+enum LocatePending {
+    Preflight {
+        receiver: oneshot::Receiver<io::Result<LocatePreflightResult>>,
+        _task: AbortOnDropHandle<()>,
+    },
+    Chunks(ChunkRequestHandle),
+}
+
+enum LocateBatch {
+    Rings(Vec<StructureLocateCandidate>),
+    RandomSpread,
+}
+
+struct LocatePreflightResult {
+    candidates: Vec<StructureCandidateCheck>,
+    next_radius: i32,
+}
+
 struct LocateStructureSearch {
     source: CommandSource,
     world: Arc<World>,
     query: StructureOrTag,
-    plan: StructureLocatePlan,
+    plan: Arc<StructureLocatePlan>,
     origin: BlockPos,
     phase: LocatePhase,
-    pending: Option<ChunkRequestHandle>,
-    candidates: Vec<StructureLocateCandidate>,
+    pending: Option<LocatePending>,
+    candidates: Vec<StructureCandidateCheck>,
     best: Option<LocatedStructure>,
     random_radius: i32,
     started_at: Instant,
@@ -273,50 +292,41 @@ impl CommandResultSuspension for LocateStructureSearch {
         loop {
             match self.phase {
                 LocatePhase::Start => {
-                    self.candidates = self.plan.ring_candidates(self.origin);
-                    if self.candidates.is_empty() {
+                    let candidates = self.plan.ring_candidates(self.origin);
+                    if candidates.is_empty() {
                         self.phase = LocatePhase::RandomSpread;
                         continue;
                     }
-                    self.pending = Some(self.request_current_candidates());
+                    self.start_candidate_preflight(LocateBatch::Rings(candidates));
                     self.phase = LocatePhase::WaitingRings;
                     return CommandResultSuspensionPoll::Pending;
                 }
                 LocatePhase::WaitingRings => match self.poll_pending_request() {
                     PendingRequest::Pending => return CommandResultSuspensionPoll::Pending,
                     PendingRequest::Cancelled => return Self::cancelled_result(),
+                    PendingRequest::Failed(error) => return Self::failed_result(&error),
                     PendingRequest::Ready => {
                         self.best = self.first_valid_candidate();
                         self.clear_request();
-
-                        if self.best.is_some() && !self.plan.has_random_spread() {
-                            return self.success_result();
-                        }
 
                         self.phase = LocatePhase::RandomSpread;
                     }
                 },
                 LocatePhase::RandomSpread => {
-                    if self.random_radius > MAX_STRUCTURE_SEARCH_RADIUS {
+                    if !self.plan.has_random_spread()
+                        || self.random_radius > MAX_STRUCTURE_SEARCH_RADIUS
+                    {
                         return self.finished_result();
                     }
 
-                    self.candidates = self
-                        .plan
-                        .random_spread_candidates_at_radius(self.origin, self.random_radius);
-                    self.random_radius += 1;
-
-                    if self.candidates.is_empty() {
-                        continue;
-                    }
-
-                    self.pending = Some(self.request_current_candidates());
+                    self.start_candidate_preflight(LocateBatch::RandomSpread);
                     self.phase = LocatePhase::WaitingRandomSpread;
                     return CommandResultSuspensionPoll::Pending;
                 }
                 LocatePhase::WaitingRandomSpread => match self.poll_pending_request() {
                     PendingRequest::Pending => return CommandResultSuspensionPoll::Pending,
                     PendingRequest::Cancelled => return Self::cancelled_result(),
+                    PendingRequest::Failed(error) => return Self::failed_result(&error),
                     PendingRequest::Ready => {
                         if self.update_best_after_random_radius() {
                             return self.success_result();
@@ -331,35 +341,113 @@ impl CommandResultSuspension for LocateStructureSearch {
     }
 
     fn cancel(&mut self) {
-        if let Some(pending) = &mut self.pending {
-            pending.cancel();
-        }
+        self.pending = None;
     }
 }
 
 impl LocateStructureSearch {
-    fn request_current_candidates(&self) -> ChunkRequestHandle {
-        let positions = self
-            .candidates
-            .iter()
-            .map(|candidate| candidate.chunk_pos)
-            .collect();
-        self.world.chunk_map.request_chunks(ChunkRequest {
-            status: ChunkStatus::StructureStarts,
-            positions,
-            ticket_kind: ChunkTicketKind::StructureLocate,
+    fn start_candidate_preflight(&mut self, batch: LocateBatch) {
+        let world = Arc::clone(&self.world);
+        let plan = Arc::clone(&self.plan);
+        let origin = self.origin;
+        let radius = self.random_radius;
+        let (sender, receiver) = oneshot::channel();
+        let chunk_map = &self.world.chunk_map;
+        let task = chunk_map.task_tracker.spawn_on(
+            async move {
+                let result = match batch {
+                    LocateBatch::Rings(candidates) => world
+                        .filter_structure_candidates(&plan, candidates, true)
+                        .await
+                        .map(|candidates| LocatePreflightResult {
+                            candidates,
+                            next_radius: radius,
+                        }),
+                    LocateBatch::RandomSpread => {
+                        Self::preflight_random_spread(&world, &plan, origin, radius).await
+                    }
+                };
+                let _ = sender.send(result);
+            },
+            chunk_map.chunk_runtime.handle(),
+        );
+        self.pending = Some(LocatePending::Preflight {
+            receiver,
+            _task: AbortOnDropHandle::new(task),
+        });
+    }
+
+    async fn preflight_random_spread(
+        world: &World,
+        plan: &Arc<StructureLocatePlan>,
+        origin: BlockPos,
+        first_radius: i32,
+    ) -> io::Result<LocatePreflightResult> {
+        for radius in first_radius..=MAX_STRUCTURE_SEARCH_RADIUS {
+            let candidates = plan.random_spread_candidates_at_radius(origin, radius);
+            let candidates = world
+                .filter_structure_candidates(plan, candidates, false)
+                .await?;
+            if !candidates.is_empty() {
+                return Ok(LocatePreflightResult {
+                    candidates,
+                    next_radius: radius + 1,
+                });
+            }
+            tokio::task::consume_budget().await;
+        }
+        Ok(LocatePreflightResult {
+            candidates: Vec::new(),
+            next_radius: MAX_STRUCTURE_SEARCH_RADIUS + 1,
         })
     }
 
-    fn poll_pending_request(&self) -> PendingRequest {
-        let Some(pending) = &self.pending else {
+    fn request_current_candidates(&self) -> Option<ChunkRequestHandle> {
+        let positions: Vec<_> = self
+            .candidates
+            .iter()
+            .filter(|check| check.found_structure.is_none())
+            .map(|check| check.candidate.chunk_pos)
+            .collect();
+        if positions.is_empty() {
+            return None;
+        }
+        Some(self.world.chunk_map.request_chunks(ChunkRequest {
+            status: ChunkStatus::StructureStarts,
+            positions,
+            ticket_kind: ChunkTicketKind::StructureLocate,
+        }))
+    }
+
+    fn poll_pending_request(&mut self) -> PendingRequest {
+        if let Some(LocatePending::Preflight { receiver, .. }) = &mut self.pending {
+            let result = match receiver.try_recv() {
+                Ok(Ok(result)) => result,
+                Ok(Err(error)) => return PendingRequest::Failed(error),
+                Err(oneshot::error::TryRecvError::Empty) => return PendingRequest::Pending,
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    return PendingRequest::Failed(io::Error::other(
+                        "structure candidate preflight ended without a result",
+                    ));
+                }
+            };
+            self.random_radius = result.next_radius;
+            self.candidates = result.candidates;
+            let Some(request) = self.request_current_candidates() else {
+                return PendingRequest::Ready;
+            };
+            self.pending = Some(LocatePending::Chunks(request));
+        }
+
+        let Some(LocatePending::Chunks(pending)) = &mut self.pending else {
             return PendingRequest::Cancelled;
         };
 
-        match pending.poll() {
-            ChunkRequestState::Pending { .. } => PendingRequest::Pending,
-            ChunkRequestState::Ready => PendingRequest::Ready,
-            ChunkRequestState::Cancelled => PendingRequest::Cancelled,
+        match pending.poll_incrementally() {
+            Ok(ChunkRequestState::Pending { .. }) => PendingRequest::Pending,
+            Ok(ChunkRequestState::Ready) => PendingRequest::Ready,
+            Ok(ChunkRequestState::Cancelled) => PendingRequest::Cancelled,
+            Err(error) => PendingRequest::Failed(io::Error::new(error.kind(), error)),
         }
     }
 
@@ -368,15 +456,18 @@ impl LocateStructureSearch {
         self.candidates.clear();
     }
 
-    fn first_valid_candidate(&self) -> Option<LocatedStructure> {
-        self.candidates.iter().copied().find_map(|candidate| {
-            self.generated_structure_at_candidate(candidate)
-                .map(|found_structure| LocatedStructure {
+    fn first_valid_candidate(&mut self) -> Option<LocatedStructure> {
+        std::mem::take(&mut self.candidates)
+            .into_iter()
+            .find_map(|check| {
+                let candidate = check.candidate;
+                let found_structure = self.resolve_structure_at_candidate(check)?;
+                Some(LocatedStructure {
                     candidate,
                     found_structure,
                     distance_sqr: candidate.locate_pos.squared_distance(self.origin),
                 })
-        })
+            })
     }
 
     fn update_best_after_random_radius(&mut self) -> bool {
@@ -385,7 +476,8 @@ impl LocateStructureSearch {
         let mut found_current_scan = false;
         let mut found_in_this_radius = false;
 
-        for candidate in &self.candidates {
+        for check in std::mem::take(&mut self.candidates) {
+            let candidate = check.candidate;
             if current_scan != Some(candidate.scan_id()) {
                 current_scan = Some(candidate.scan_id());
                 found_current_scan = false;
@@ -395,13 +487,13 @@ impl LocateStructureSearch {
                 continue;
             }
 
-            let Some(found_structure) = self.generated_structure_at_candidate(*candidate) else {
+            let Some(found_structure) = self.resolve_structure_at_candidate(check) else {
                 continue;
             };
             found_current_scan = true;
             found_in_this_radius = true;
             let located = LocatedStructure {
-                candidate: *candidate,
+                candidate,
                 found_structure,
                 distance_sqr: candidate.locate_pos.squared_distance(self.origin),
             };
@@ -417,10 +509,11 @@ impl LocateStructureSearch {
         found_in_this_radius
     }
 
-    fn generated_structure_at_candidate(
-        &self,
-        candidate: StructureLocateCandidate,
-    ) -> Option<Identifier> {
+    fn resolve_structure_at_candidate(&self, check: StructureCandidateCheck) -> Option<Identifier> {
+        if let Some(structure) = check.found_structure {
+            return Some(structure);
+        }
+        let candidate = check.candidate;
         let holder = self
             .world
             .chunk_map
@@ -475,12 +568,20 @@ impl LocateStructureSearch {
             "Structure search was cancelled",
         )))
     }
+
+    fn failed_result(error: &io::Error) -> CommandResultSuspensionPoll {
+        tracing::error!(%error, "Failed to search for structures");
+        CommandResultSuspensionPoll::Ready(Err(CommandSyntaxError::dynamic(
+            "Failed to search for structures",
+        )))
+    }
 }
 
 enum PendingRequest {
     Pending,
     Ready,
     Cancelled,
+    Failed(io::Error),
 }
 
 fn structure_not_found(query: &StructureOrTag) -> CommandSyntaxError {

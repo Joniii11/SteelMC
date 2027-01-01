@@ -446,6 +446,86 @@ fn generated_exploration_map_and_structure_claims_survive_save_reload() {
 }
 
 #[test]
+fn map_search_skips_chunk_load_for_incompatible_biome() {
+    use crate::worldgen::generator::ChunkGenerator;
+
+    thread::Builder::new()
+        .stack_size(DEBUG_STACK_SIZE)
+        .spawn(|| {
+            let fixture: VanillaFixture =
+                serde_json::from_str(include_str!("../../test_assets/structure_starts.json"))
+                    .expect("extracted vanilla structures");
+            let test = MapWorld::new(fixture.seed, 1);
+            let world = &test.world;
+            let structures = [&*vanilla_structures::STRUCTURE_BURIED_TREASURE];
+            let plan = world
+                .plan_map_structure_search(&structures)
+                .expect("treasure placement");
+            let generator = world
+                .chunk_map
+                .world_gen_context
+                .generator
+                .structure_generator()
+                .expect("overworld structure generator");
+            let (pos, origin) = fixture
+                .overworld
+                .chunks
+                .iter()
+                .filter(|chunk| chunk.starts.is_empty())
+                .find_map(|chunk| {
+                    let pos = ChunkPos::new(chunk.x, chunk.z);
+                    let origin =
+                        BlockPos::new(pos.middle_block_x(), world.sea_level, pos.middle_block_z());
+                    plan.random_spread_candidates_at_radius(origin, ORIGIN_PLACEMENT_RADIUS)
+                        .into_iter()
+                        .any(|candidate| {
+                            candidate.chunk_pos == pos
+                                && generator.locate_candidate_is_structure_chunk(&plan, candidate)
+                                    == Some(true)
+                        })
+                        .then_some((pos, origin))
+                })
+                .expect("extracted empty chunk that passes the treasure placement check");
+
+            test.runtime.block_on(async {
+                let plan = Arc::new(plan);
+                let candidates =
+                    plan.random_spread_candidates_at_radius(origin, ORIGIN_PLACEMENT_RADIUS);
+                let checks = world
+                    .filter_structure_candidates(&plan, candidates, false)
+                    .await
+                    .expect("locate preflight");
+                assert!(checks.is_empty());
+
+                let mut search = pin!(world.find_nearest_map_structure(
+                    &structures,
+                    origin,
+                    ORIGIN_PLACEMENT_RADIUS,
+                    false,
+                ));
+                let result = test
+                    .drive(poll_fn(|context| {
+                        assert!(
+                            !world.chunk_map.chunks.contains_sync(&pos),
+                            "the rejected candidate should never acquire a chunk holder"
+                        );
+                        search.as_mut().poll(context)
+                    }))
+                    .await
+                    .expect("structure search");
+                assert!(result.is_none());
+                test.stop_generation().await;
+            });
+            let root = test.root.clone();
+            drop(test);
+            fs::remove_dir_all(root).expect("remove test world");
+        })
+        .expect("map test thread")
+        .join()
+        .expect("map generation test");
+}
+
+#[test]
 #[ignore = "manual timing harness; reports structure lookup and preview separately"]
 #[expect(
     clippy::print_stdout,
@@ -783,11 +863,26 @@ async fn verify_saved_structure_fast_path(test: &MapWorld, chunk: &ChunkFixture,
     assert!(info.contains(&vanilla_structures::STRUCTURE_BURIED_TREASURE.key, false));
     assert!(!info.contains(&vanilla_structures::STRUCTURE_BURIED_TREASURE.key, true));
     assert!(!info.contains(&vanilla_structures::STRUCTURE_MONUMENT.key, false));
+    let structures = [&*vanilla_structures::STRUCTURE_BURIED_TREASURE];
+    let plan = Arc::new(
+        test.world
+            .plan_map_structure_search(&structures)
+            .expect("treasure placement"),
+    );
+    let candidates = plan.random_spread_candidates_at_radius(origin, ORIGIN_PLACEMENT_RADIUS);
+    let checks = test
+        .world
+        .filter_structure_candidates(&plan, candidates, false)
+        .await
+        .expect("locate preflight");
+    assert!(checks.iter().any(|check| {
+        check.found_structure.as_ref() == Some(&vanilla_structures::STRUCTURE_BURIED_TREASURE.key)
+    }));
     let found = test
         .drive(test.world.find_nearest_map_structure(
-            &[&vanilla_structures::STRUCTURE_BURIED_TREASURE],
+            &structures,
             origin,
-            0,
+            ORIGIN_PLACEMENT_RADIUS,
             false,
         ))
         .await

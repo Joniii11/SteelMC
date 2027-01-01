@@ -313,13 +313,12 @@ impl StructureLocatePlan {
             };
 
             for x in -radius..=radius {
-                let x_edge = x == -radius || x == radius;
-                for z in -radius..=radius {
-                    let z_edge = z == -radius || z == radius;
-                    if !x_edge && !z_edge {
-                        continue;
-                    }
-
+                let z_step = if x == -radius || x == radius {
+                    1
+                } else {
+                    2 * radius as usize
+                };
+                for z in (-radius..=radius).step_by(z_step) {
                     let sector_x = chunk_origin_x + *spacing * x;
                     let sector_z = chunk_origin_z + *spacing * z;
                     let chunk_pos = StructurePlacement::get_potential_structure_chunk(
@@ -817,41 +816,72 @@ impl StructureGenerator {
     pub fn generate_starts_for_chunk(
         &self,
         ctx: &mut dyn StructureGenerationContext,
-        mut has_existing_start: impl FnMut(&Identifier) -> bool,
+        has_existing_start: impl FnMut(&Identifier) -> bool,
     ) -> Vec<StructureStart> {
-        let chunk_x = ctx.chunk_x();
-        let chunk_z = ctx.chunk_z();
-        let mut generated_keys = FxHashSet::default();
-        let mut starts = Vec::new();
+        let chunk_pos = ChunkPos::new(ctx.chunk_x(), ctx.chunk_z());
+        self.generation_stubs(ctx, chunk_pos, &self.structure_sets, has_existing_start)
+            .map(|(structure, stub)| {
+                StructureStart::new(
+                    structure.key.clone(),
+                    chunk_pos,
+                    stub.pieces,
+                    structure.terrain_adjustment,
+                )
+            })
+            .collect()
+    }
 
-        for (set_key, set) in &self.structure_sets {
-            if !self.is_structure_chunk_for_set(set_key, chunk_x, chunk_z, &mut Vec::new()) {
-                continue;
+    /// Checks whether a fresh chunk can generate any of the requested starts.
+    /// Prior sets are visited in order because their biome probes can affect climate ties.
+    #[must_use]
+    pub fn can_generate_structure_for_locate(
+        &self,
+        ctx: &mut dyn StructureGenerationContext,
+        structures: &[Identifier],
+    ) -> bool {
+        let Some(last_set) = self.structure_sets.iter().rposition(|(_, set)| {
+            set.structures
+                .iter()
+                .any(|entry| structures.contains(&entry.structure))
+        }) else {
+            return false;
+        };
+
+        let chunk_pos = ChunkPos::new(ctx.chunk_x(), ctx.chunk_z());
+        self.generation_stubs(ctx, chunk_pos, &self.structure_sets[..=last_set], |_| false)
+            .any(|(structure, stub)| !stub.pieces.is_empty() && structures.contains(&structure.key))
+    }
+
+    fn generation_stubs<'a>(
+        &'a self,
+        ctx: &'a mut dyn StructureGenerationContext,
+        chunk_pos: ChunkPos,
+        sets: &'a [(Identifier, StructureSet)],
+        mut has_existing_start: impl FnMut(&Identifier) -> bool + 'a,
+    ) -> impl Iterator<Item = (StructureRef, GenerationStub)> + 'a {
+        let mut generated_keys = FxHashSet::default();
+        sets.iter().filter_map(move |(set_key, set)| {
+            if !self.is_structure_chunk_for_set(
+                set_key,
+                chunk_pos.0.x,
+                chunk_pos.0.y,
+                &mut Vec::new(),
+            ) {
+                return None;
             }
 
             if set.structures.iter().any(|entry| {
                 generated_keys.contains(&entry.structure) || has_existing_start(&entry.structure)
             }) {
-                continue;
+                return None;
             }
 
-            let Some((structure, stub)) = self.select_structure(set, ctx) else {
-                continue;
-            };
-
-            let start = StructureStart::new(
-                structure.key.clone(),
-                ChunkPos::new(chunk_x, chunk_z),
-                stub.pieces,
-                structure.terrain_adjustment,
-            );
-            if !start.pieces.is_empty() {
+            let (structure, stub) = self.select_structure(set, ctx)?;
+            if !stub.pieces.is_empty() {
                 generated_keys.insert(structure.key.clone());
             }
-            starts.push(start);
-        }
-
-        starts
+            Some((structure, stub))
+        })
     }
 
     fn rings_for_set(&self, set_key: &Identifier) -> Option<&[ChunkPos]> {

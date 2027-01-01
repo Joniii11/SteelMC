@@ -22,7 +22,7 @@ use steel_worldgen::noise::{
     Beardifier, CornerColumnStore, LazyAquifer, OreVeinifier, PreliminarySurfaceStore,
 };
 use steel_worldgen::noise_parameters::get_noise_parameters;
-use steel_worldgen::structure::GenerationContext;
+use steel_worldgen::structure::{GenerationContext, StructureGenerationContext};
 
 use self::terrain::{ChunkTerrainBuilder, NoiseTerrain};
 use crate::chunk::Chunk;
@@ -204,6 +204,47 @@ impl<N: DimensionNoises> VanillaGenerator<N> {
 }
 
 impl<N: DimensionNoises> VanillaGenerator<N> {
+    fn with_structure_context<R>(
+        &self,
+        pos: ChunkPos,
+        run: impl FnOnce(&mut dyn StructureGenerationContext) -> R,
+    ) -> R {
+        let chunk_x = pos.0.x;
+        let chunk_z = pos.0.y;
+        let mut sampler = self.biome_source.chunk_sampler();
+        let chunk_min_x = chunk_x * 16;
+        let chunk_min_z = chunk_z * 16;
+        let mut height_cache = N::ColumnCache::default();
+
+        // Most structure starts only need a few column probes, so initialize caches lazily.
+        let mut aquifer = LazyAquifer::new(
+            chunk_min_x,
+            chunk_min_z,
+            &self.splitter,
+            &*self.noises,
+            &self.preliminary_surface,
+        );
+        let mut surface_y_cache = None;
+        let mut height_cache_grid_ready = false;
+        let mut ctx = GenerationContext::<'_, '_, N>::new(
+            self.seed,
+            chunk_x,
+            chunk_z,
+            N::Settings::SEA_LEVEL,
+            &self.noises,
+            &self.splitter,
+            &self.preliminary_surface,
+            self.structure_generator.template_pools(),
+            self.structure_generator.templates(),
+            &mut sampler,
+            &mut height_cache,
+            &mut aquifer,
+            &mut surface_y_cache,
+            &mut height_cache_grid_ready,
+        );
+        run(&mut ctx)
+    }
+
     /// Marks everything that carvers starting in nearby chunks remove from the chunk.
     fn carving_mask(&self, chunk: GenerationChunk<'_, TerrainPhase>) -> Option<CarvingMask> {
         if self
@@ -297,48 +338,22 @@ impl<N: DimensionNoises + NoiseSpawnTarget> ChunkGenerator for VanillaGenerator<
     }
 
     fn create_structures(&self, chunk: &Chunk) {
-        let pos = chunk.pos();
-        let chunk_x = pos.0.x;
-        let chunk_z = pos.0.y;
+        self.with_structure_context(chunk.pos(), |ctx| {
+            create_structures(&self.structure_generator, chunk, ctx);
+        });
+    }
 
-        let mut sampler = self.biome_source.chunk_sampler();
-        let chunk_min_x = chunk_x * 16;
-        let chunk_min_z = chunk_z * 16;
-
-        let mut height_cache = N::ColumnCache::default();
-        let sea_level = N::Settings::SEA_LEVEL;
-
-        // No eager `init_grid`: most chunks' structures (mineshaft, village)
-        // use their own caches, and the 1–4 column probes of the remainder
-        // hit this cache's lazy single-entry mode cheaply. Eager 5×5 quart
-        // init cost ~36µs per chunk with no payoff.
-        let mut aquifer = LazyAquifer::new(
-            chunk_min_x,
-            chunk_min_z,
-            &self.splitter,
-            &*self.noises,
-            &self.preliminary_surface,
-        );
-        let mut surface_y_cache: Option<i32> = None;
-        let mut height_cache_grid_ready = false;
-        let mut ctx = GenerationContext::<'_, '_, N>::new(
-            self.seed,
-            chunk_x,
-            chunk_z,
-            sea_level,
-            &self.noises,
-            &self.splitter,
-            &self.preliminary_surface,
-            self.structure_generator.template_pools(),
-            self.structure_generator.templates(),
-            &mut sampler,
-            &mut height_cache,
-            &mut aquifer,
-            &mut surface_y_cache,
-            &mut height_cache_grid_ready,
-        );
-
-        create_structures(&self.structure_generator, chunk, &mut ctx);
+    fn can_generate_structure_for_locate(
+        &self,
+        pos: ChunkPos,
+        _min_y: i32,
+        _height: i32,
+        structures: &[Identifier],
+    ) -> bool {
+        self.with_structure_context(pos, |ctx| {
+            self.structure_generator
+                .can_generate_structure_for_locate(ctx, structures)
+        })
     }
 
     #[expect(

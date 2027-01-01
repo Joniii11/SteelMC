@@ -1,5 +1,6 @@
 //! Core chunk adapter for the worldgen structure engine.
 
+mod locate;
 pub(crate) mod piece_placer;
 
 use steel_utils::Identifier;
@@ -8,6 +9,7 @@ pub use steel_worldgen::structure::{
     StructureGenerator, StructureLocateCandidate, StructureLocatePlan,
 };
 
+pub(crate) use self::locate::StructureCandidateCheck;
 use crate::chunk::Chunk;
 
 /// Generates structure starts and writes them into the chunk.

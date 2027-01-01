@@ -5,7 +5,7 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::template_pool::{TemplateData, TemplatePoolData};
 use steel_registry::{REGISTRY, RegistryExt, vanilla_biomes};
 use steel_utils::random::RandomSource;
-use steel_utils::{BlockPos, BlockStateId, ChunkPos, Identifier};
+use steel_utils::{BlockPos, BlockStateId, ChunkPos, Identifier, SectionPos};
 use steel_worldgen::biomes::BiomeSourceKind;
 use steel_worldgen::noise::Beardifier;
 use steel_worldgen::structure::{ColumnBlock, StructureGenerationContext};
@@ -37,6 +37,35 @@ pub struct FlatChunkGenerator {
 }
 
 impl FlatChunkGenerator {
+    fn structure_context(
+        &self,
+        pos: ChunkPos,
+        min_y: i32,
+        height: i32,
+    ) -> Option<(&StructureGenerator, FlatGenerationContext<'_>)> {
+        let generator = self.structure_generator.as_ref()?;
+        let chunk_min_x = SectionPos::section_to_block_coord(pos.0.x, 0);
+        let chunk_min_z = SectionPos::section_to_block_coord(pos.0.y, 0);
+        let context = FlatGenerationContext {
+            seed: self.seed,
+            chunk_x: pos.0.x,
+            chunk_z: pos.0.y,
+            chunk_min_x,
+            chunk_min_z,
+            center_block_x: pos.middle_block_x(),
+            center_block_z: pos.middle_block_z(),
+            sea_level: self.sea_level,
+            min_y,
+            height,
+            layers: &self.layers,
+            biome: &vanilla_biomes::PLAINS,
+            template_pools: generator.template_pools(),
+            templates: generator.templates(),
+            surface_y_cache: None,
+        };
+        Some((generator, context))
+    }
+
     pub(crate) const MIN_Y: i32 = 0;
     pub(crate) const HEIGHT: i32 = 384;
     pub(crate) const SEA_LEVEL: i32 = -63;
@@ -253,34 +282,25 @@ impl ChunkGenerator for FlatChunkGenerator {
         self.structure_generator.as_ref()
     }
 
-    fn create_structures(&self, chunk: &Chunk) {
-        let Some(structure_generator) = &self.structure_generator else {
-            return;
-        };
+    fn can_generate_structure_for_locate(
+        &self,
+        pos: ChunkPos,
+        min_y: i32,
+        height: i32,
+        structures: &[Identifier],
+    ) -> bool {
+        self.structure_context(pos, min_y, height)
+            .is_some_and(|(generator, mut ctx)| {
+                generator.can_generate_structure_for_locate(&mut ctx, structures)
+            })
+    }
 
-        let pos = chunk.pos();
-        let chunk_x = pos.0.x;
-        let chunk_z = pos.0.y;
-        let chunk_min_x = chunk_x * 16;
-        let chunk_min_z = chunk_z * 16;
-        let mut ctx = FlatGenerationContext {
-            seed: self.seed,
-            chunk_x,
-            chunk_z,
-            chunk_min_x,
-            chunk_min_z,
-            center_block_x: chunk_min_x + 8,
-            center_block_z: chunk_min_z + 8,
-            sea_level: self.sea_level,
-            min_y: chunk.min_y(),
-            height: (chunk.sections().sections.len() * 16) as i32,
-            layers: &self.layers,
-            biome: &vanilla_biomes::PLAINS,
-            template_pools: structure_generator.template_pools(),
-            templates: structure_generator.templates(),
-            surface_y_cache: None,
-        };
-        create_structures(structure_generator, chunk, &mut ctx);
+    fn create_structures(&self, chunk: &Chunk) {
+        if let Some((generator, mut ctx)) =
+            self.structure_context(chunk.pos(), chunk.min_y(), chunk.height())
+        {
+            create_structures(generator, chunk, &mut ctx);
+        }
     }
 
     fn create_noise_biomes(&self, chunk: &Chunk) -> NoiseBiomeChunk {

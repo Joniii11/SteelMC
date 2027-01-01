@@ -17,7 +17,7 @@ use steel_utils::random::{
     PositionalRandom as _, Random as _, RandomSource, RandomSplitter, name_hash::NameHash,
     xoroshiro::Xoroshiro,
 };
-use steel_utils::{BlockPos, ChunkPos};
+use steel_utils::{BlockPos, ChunkPos, Identifier};
 use steel_worldgen::noise::Beardifier;
 
 use self::context::{ChunkGeneratorType, EndGenerator, NetherGenerator, OverworldGenerator};
@@ -78,6 +78,15 @@ pub trait ChunkGenerator: Send + Sync {
     fn structure_generator(&self) -> Option<&StructureGenerator> {
         None
     }
+
+    /// Checks whether a fresh chunk can generate any of the requested structures.
+    fn can_generate_structure_for_locate(
+        &self,
+        pos: ChunkPos,
+        min_y: i32,
+        height: i32,
+        structures: &[Identifier],
+    ) -> bool;
 
     /// Creates the structures in a chunk.
     fn create_structures(&self, chunk: &Chunk);
