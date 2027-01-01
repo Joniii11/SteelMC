@@ -24,10 +24,16 @@ pub(crate) struct EntitySavePass {
 }
 
 /// Outcome of loading pending entity columns off the tick thread during a save.
+#[derive(Default)]
 pub(crate) struct EntityColumnLoadOutcome {
     /// Columns whose disk read failed and must be skipped rather than overwritten.
     pub(crate) failed_chunks: FxHashSet<ChunkPos>,
     pub(crate) first_error: Option<io::Error>,
+}
+
+struct EntityColumnReadBatch {
+    positions: Vec<ChunkPos>,
+    outcome: SyncMutex<EntityColumnLoadOutcome>,
 }
 
 /// Entity columns waiting for the world's single column reader.
@@ -387,9 +393,11 @@ impl World {
                     world: Arc::clone(&world),
                     finished_cleanly: false,
                 };
+
                 while let Some(positions) = world.next_entity_load_batch() {
-                    world.read_entity_columns(positions).await;
+                    world.read_entity_columns(positions, false).await;
                 }
+
                 guard.finished_cleanly = true;
             },
             self.chunk_map.chunk_runtime.handle(),
@@ -397,31 +405,59 @@ impl World {
     }
 
     /// Takes all queued entity columns, or marks the reader as stopped if there are none.
-    fn next_entity_load_batch(&self) -> Option<Arc<[ChunkPos]>> {
+    fn next_entity_load_batch(&self) -> Option<Vec<ChunkPos>> {
         let mut queue = self.entity_load_queue.lock();
         if queue.positions.is_empty() {
             queue.reader_running = false;
             return None;
         }
-        Some(mem::take(&mut queue.positions).into())
+
+        Some(mem::take(&mut queue.positions))
     }
 
-    async fn read_entity_columns(self: &Arc<Self>, positions: Arc<[ChunkPos]>) {
+    async fn read_entity_columns(
+        self: &Arc<Self>,
+        positions: Vec<ChunkPos>,
+        during_save: bool,
+    ) -> EntityColumnLoadOutcome {
+        if positions.is_empty() {
+            return EntityColumnLoadOutcome::default();
+        }
+
+        let batch = Arc::new(EntityColumnReadBatch {
+            positions,
+            outcome: SyncMutex::default(),
+        });
+
         let world = Arc::clone(self);
-        let batch = Arc::clone(&positions);
-        let result = run_blocking_io(move || {
-            for &pos in batch.iter() {
+        let reader_batch = Arc::clone(&batch);
+
+        let read = move || {
+            for &pos in &reader_batch.positions {
                 match world.entity_store.load_column_sync(pos) {
                     Ok(entities) => {
                         world.pending_entity_loads.lock().push((pos, entities));
                         world.entity_load_notify.notify_waiters();
                     }
-                    Err(error) => world.fail_entity_chunk_load(pos, &error, false),
+                    Err(error) => {
+                        world.fail_entity_chunk_load(pos, &error, during_save);
+                        let mut outcome = reader_batch.outcome.lock();
+                        outcome.failed_chunks.insert(pos);
+                        outcome.first_error.get_or_insert(error);
+                    }
                 }
             }
+
             Ok(())
-        })
-        .await;
+        };
+
+        let result = if self.entity_store.is_ram_only() {
+            read()
+        } else {
+            run_blocking_io(read).await
+        };
+
+        let mut outcome = mem::take(&mut *batch.outcome.lock());
 
         // The reader panicked. Columns it did not finish must not stay pending forever.
         if let Err(error) = result {
@@ -431,12 +467,21 @@ impl World {
                 .iter()
                 .map(|&(pos, _)| pos)
                 .collect();
-            for &pos in positions.iter() {
-                if !finished.contains(&pos) && self.entity_manager.is_chunk_pending(pos) {
-                    self.fail_entity_chunk_load(pos, &error, false);
+
+            for &pos in &batch.positions {
+                if !finished.contains(&pos)
+                    && !outcome.failed_chunks.contains(&pos)
+                    && self.entity_manager.is_chunk_pending(pos)
+                {
+                    self.fail_entity_chunk_load(pos, &error, during_save);
+                    outcome.failed_chunks.insert(pos);
                 }
             }
+
+            outcome.first_error.get_or_insert(error);
         }
+
+        outcome
     }
 
     fn finish_entity_chunk_load(
@@ -667,37 +712,19 @@ impl World {
         needs_load: Vec<ChunkPos>,
         still_pending: &FxHashSet<ChunkPos>,
     ) -> EntityColumnLoadOutcome {
-        let mut first_error = None;
-        let mut failed_chunks = FxHashSet::default();
-        for pos in needs_load {
-            match self.entity_store.load_column(pos).await {
-                Ok(entities) => {
-                    self.pending_entity_loads.lock().push((pos, entities));
-                    self.entity_load_notify.notify_waiters();
-                }
-                Err(error) => {
-                    self.fail_entity_chunk_load(pos, &error, true);
-                    failed_chunks.insert(pos);
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
-                }
-            }
-        }
+        let outcome = self.read_entity_columns(needs_load, true).await;
 
         self.entity_load_notify
             .wait_for(|| {
                 !self.pending_entity_loads.lock().is_empty()
                     || !still_pending.iter().any(|pos| {
-                        !failed_chunks.contains(pos) && self.entity_manager.is_chunk_pending(*pos)
+                        !outcome.failed_chunks.contains(pos)
+                            && self.entity_manager.is_chunk_pending(*pos)
                     })
             })
             .await;
 
-        EntityColumnLoadOutcome {
-            failed_chunks,
-            first_error,
-        }
+        outcome
     }
 
     /// Flushes entity column writes already queued on the tick thread.
