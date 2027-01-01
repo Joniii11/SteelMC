@@ -58,14 +58,12 @@ fn run_search(fixture: &VanillaFixture, ahead: bool) -> SearchResult {
     let origin = BlockPos::new(empty.x * 16 + 8, test.world.sea_level, empty.z * 16 + 8);
     let runtime = Arc::clone(&test.runtime);
     let result = runtime.block_on(async {
-        let search = MapStructureSearch::new(
-            &test.world,
-            &[&vanilla_structures::STRUCTURE_BURIED_TREASURE],
-            origin,
-            true,
-            None,
-        )
-        .expect("treasure placement");
+        let plan = test
+            .world
+            .plan_map_structure_search(&[&vanilla_structures::STRUCTURE_BURIED_TREASURE])
+            .expect("treasure placement");
+
+        let search = MapStructureSearch::new(&test.world, plan, origin, true, None);
 
         let limit = if ahead {
             test.world.chunk_map.max_running_generation_tasks()

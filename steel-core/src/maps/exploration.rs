@@ -19,7 +19,7 @@ use steel_registry::{
     structure::StructureRef,
 };
 use steel_utils::{BlockPos, TICKS_PER_SECOND, locks::SyncMutex};
-use steel_worldgen::structure::start::ExplorationClaimId;
+use steel_worldgen::structure::{StructureLocatePlan, start::ExplorationClaimId};
 
 use super::{MAP_SIZE, MapItemSavedData, job::MapJob};
 use crate::{
@@ -114,9 +114,10 @@ impl MapItemSavedData {
         scale: i8,
         search: ExplorationSearch,
     ) {
-        if !world.can_locate_map_structures(&search.destinations) {
+        let Some(plan) = world.plan_map_structure_search(&search.destinations) else {
             return;
-        }
+        };
+
         let mut data = Self::create_fresh(
             f64::from(search.origin.x()),
             f64::from(search.origin.z()),
@@ -132,16 +133,21 @@ impl MapItemSavedData {
         stack.set(MAP_ID, id);
 
         if let Some(data) = world.get_map_data(id) {
-            Self::resume_exploration(&data, world);
+            Self::spawn_exploration(&data, world, INITIAL_RETRY_DELAY_TICKS, Some(plan));
         }
     }
 
     /// Schedules the remaining work of a map that is still waiting for its target or preview.
     pub(super) fn resume_exploration(data: &Arc<SyncMutex<Self>>, world: &Arc<World>) {
-        Self::spawn_exploration(data, world, INITIAL_RETRY_DELAY_TICKS);
+        Self::spawn_exploration(data, world, INITIAL_RETRY_DELAY_TICKS, None);
     }
 
-    fn spawn_exploration(data: &Arc<SyncMutex<Self>>, world: &Arc<World>, retry_delay_ticks: u32) {
+    fn spawn_exploration(
+        data: &Arc<SyncMutex<Self>>,
+        world: &Arc<World>,
+        retry_delay_ticks: u32,
+        plan: Option<StructureLocatePlan>,
+    ) {
         let exploration = match &data.lock().exploration {
             Some(exploration @ (Exploration::Searching(..) | Exploration::Drawing(_))) => {
                 exploration.clone()
@@ -160,7 +166,7 @@ impl MapItemSavedData {
                 Exploration::Searching(search, claim) => {
                     let origin = search.origin;
 
-                    if let Err(error) = search.run(&world, &data, claim).await {
+                    if let Err(error) = search.run(&world, &data, claim, plan).await {
                         log::error!(
                             "Exploration map search from {origin:?} failed, retrying in {} seconds: {error}",
                             retry_delay_ticks / TICKS_PER_SECOND as u32
@@ -398,8 +404,10 @@ impl ServerJob for ExplorationRetry {
             self.remaining_ticks -= 1;
             return JobPoll::Pending;
         }
+
         let next_delay = (self.delay_ticks * 2).min(MAX_RETRY_DELAY_TICKS);
-        MapItemSavedData::spawn_exploration(&self.data, &self.world, next_delay);
+        MapItemSavedData::spawn_exploration(&self.data, &self.world, next_delay, None);
+
         JobPoll::Finished
     }
 }
@@ -412,6 +420,7 @@ impl ExplorationSearch {
         world: &Arc<World>,
         data: &Arc<SyncMutex<MapItemSavedData>>,
         claim: Option<ExplorationClaimId>,
+        plan: Option<StructureLocatePlan>,
     ) -> io::Result<()> {
         if self.skip_known_structures {
             world
@@ -421,7 +430,7 @@ impl ExplorationSearch {
 
         let target = world
             .search_map_structures(
-                &self.destinations,
+                plan.or_else(|| world.plan_map_structure_search(&self.destinations)),
                 self.origin,
                 self.radius,
                 self.skip_known_structures,

@@ -69,33 +69,18 @@ impl SavedStructureInfo {
 impl MapStructureSearch {
     pub(super) fn new(
         world: &Arc<World>,
-        structures: &[StructureRef],
+        plan: StructureLocatePlan,
         origin: BlockPos,
         create_reference: bool,
         claim: Option<ExplorationClaimId>,
-    ) -> Option<Self> {
-        let plan = Self::plan(world, structures)?;
-        Some(Self {
+    ) -> Self {
+        Self {
             world: Arc::clone(world),
             plan,
             origin,
             create_reference,
             claim,
-        })
-    }
-
-    /// Placements that can hold any of the structures, if this world has some.
-    fn plan(world: &World, structures: &[StructureRef]) -> Option<StructureLocatePlan> {
-        let keys = structures
-            .iter()
-            .map(|structure| structure.key.clone())
-            .collect::<Vec<_>>();
-        world
-            .chunk_map
-            .world_gen_context
-            .generator
-            .structure_generator()?
-            .locate_plan_for_structures(&keys)
+        }
     }
 
     fn current_structure_chunk(&self, pos: ChunkPos) -> Option<Arc<ChunkHolder>> {
@@ -300,9 +285,23 @@ impl MapStructureSearch {
 }
 
 impl World {
-    /// Whether this world's generator places any of the structures.
-    pub(super) fn can_locate_map_structures(&self, structures: &[StructureRef]) -> bool {
-        MapStructureSearch::plan(self, structures).is_some()
+    /// placements that can hold any of the structures if this world has some
+    pub(super) fn plan_map_structure_search(
+        &self,
+        structures: &[StructureRef],
+    ) -> Option<StructureLocatePlan> {
+        let generator = self
+            .chunk_map
+            .world_gen_context
+            .generator
+            .structure_generator()?;
+
+        let keys = structures
+            .iter()
+            .map(|structure| structure.key.clone())
+            .collect::<Vec<_>>();
+
+        generator.locate_plan_for_structures(&keys)
     }
 
     /// Finds the nearest requested structure, optionally claiming every start
@@ -317,7 +316,7 @@ impl World {
         skip_known_structures: bool,
     ) -> io::Result<Option<BlockPos>> {
         self.search_map_structures(
-            structures,
+            self.plan_map_structure_search(structures),
             origin,
             search_radius,
             skip_known_structures,
@@ -328,18 +327,17 @@ impl World {
 
     pub(super) async fn search_map_structures(
         self: &Arc<Self>,
-        structures: &[StructureRef],
+        plan: Option<StructureLocatePlan>,
         origin: BlockPos,
         search_radius: i32,
         skip_known_structures: bool,
         claim: Option<ExplorationClaimId>,
     ) -> io::Result<Option<BlockPos>> {
-        let Some(search) =
-            MapStructureSearch::new(self, structures, origin, skip_known_structures, claim)
-        else {
+        let Some(plan) = plan else {
             return Ok(None);
         };
-        search
+
+        MapStructureSearch::new(self, plan, origin, skip_known_structures, claim)
             .find(search_radius, self.chunk_map.max_running_generation_tasks())
             .await
     }

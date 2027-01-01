@@ -747,7 +747,7 @@ async fn reserve_destination_before_publishing(
 
     let search = |claim| {
         test.world.search_map_structures(
-            &structures,
+            test.world.plan_map_structure_search(&structures),
             origin,
             ORIGIN_PLACEMENT_RADIUS,
             true,
