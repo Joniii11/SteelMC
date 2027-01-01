@@ -562,7 +562,7 @@ impl RegionStoreCore {
         handle.last_used = self.next_access_tick();
         let byte_offset = u64::from(entry.sector_offset) * SECTOR_SIZE as u64;
         handle.file.seek(io::SeekFrom::Start(byte_offset))?;
-        let mut compressed = vec![0u8; entry.size_bytes as usize];
+        let mut compressed = vec![0u8; entry.size_bytes()];
         handle.file.read_exact(&mut compressed)?;
         Ok(compressed)
     }
@@ -576,22 +576,11 @@ impl RegionStoreCore {
         compressed: &[u8],
         flags: u8,
     ) -> io::Result<()> {
+        let mut entry = RegionEntry::new(0, compressed.len(), flags)?;
         handle.last_used = self.next_access_tick();
-        let size_bytes = u32::try_from(compressed.len())
-            .ok()
-            .filter(|&size| size as usize <= MAX_CHUNK_SIZE)
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "region payload too large: {} bytes (max {MAX_CHUNK_SIZE})",
-                        compressed.len()
-                    ),
-                )
-            })?;
 
         let old_entry = handle.table.entries[index];
-        let sectors_needed = RegionEntry::new(0, size_bytes, flags).sector_count();
+        let sectors_needed = entry.sector_count();
         let (sector_offset, cleared_gaps) = if !handle.has_free_gaps && !old_entry.exists() {
             (Some(handle.file_sectors.max(FIRST_DATA_SECTOR)), false)
         } else {
@@ -601,10 +590,11 @@ impl RegionStoreCore {
                 sectors_needed == 1 && offset.is_some_and(|off| off >= handle.file_sectors);
             (offset, cleared)
         };
-        let allocation = sector_offset
-            .map(|offset| RegionEntry::new(offset, size_bytes, flags))
-            .and_then(|entry| Some((entry, entry.end_sector()?)));
-        let Some((entry, end_sector)) = allocation else {
+        let end_sector = sector_offset.and_then(|offset| {
+            entry.sector_offset = offset;
+            entry.end_sector()
+        });
+        let Some(end_sector) = end_sector else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "region sector range exhausted",

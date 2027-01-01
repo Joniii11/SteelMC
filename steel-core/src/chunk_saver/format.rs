@@ -134,21 +134,25 @@ pub struct RegionEntry {
     /// Sector offset from start of file. 0 means entry does not exist.
     pub sector_offset: u32,
     /// Size of compressed payload in bytes, at most `MAX_CHUNK_SIZE`.
-    pub size_bytes: u32,
+    size_bytes: u32,
     /// Store-specific flags (for chunks: status in the low bits plus feature bits).
     pub flags: u8,
 }
 
 impl RegionEntry {
-    /// Creates a new populated entry.
-    #[must_use]
-    pub const fn new(sector_offset: u32, size_bytes: u32, flags: u8) -> Self {
-        debug_assert!(size_bytes as usize <= MAX_CHUNK_SIZE);
-        Self {
-            sector_offset,
-            size_bytes,
-            flags,
+    /// Creates an entry, rejecting payload sizes that do not fit the on-disk u24 field.
+    pub fn new(sector_offset: u32, size_bytes: usize, flags: u8) -> io::Result<Self> {
+        if size_bytes > MAX_CHUNK_SIZE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("region payload too large: {size_bytes} bytes (max {MAX_CHUNK_SIZE})"),
+            ));
         }
+        Ok(Self {
+            sector_offset,
+            size_bytes: size_bytes as u32,
+            flags,
+        })
     }
 
     /// Creates an empty/absent entry.
@@ -178,6 +182,12 @@ impl RegionEntry {
         self.sector_offset != 0
     }
 
+    /// Returns the compressed payload size in bytes.
+    #[must_use]
+    pub const fn size_bytes(self) -> usize {
+        self.size_bytes as usize
+    }
+
     /// Decodes the persisted `ChunkStatus` from a terrain chunk entry.
     #[must_use]
     pub const fn chunk_status(self) -> Option<ChunkStatus> {
@@ -199,7 +209,7 @@ impl RegionEntry {
     /// Calculates the number of sectors this payload occupies.
     #[must_use]
     pub const fn sector_count(self) -> u32 {
-        (self.size_bytes as usize).div_ceil(SECTOR_SIZE) as u32
+        self.size_bytes().div_ceil(SECTOR_SIZE) as u32
     }
 
     /// Returns the exclusive end sector, or `None` if it does not fit the sector range.
@@ -1304,9 +1314,10 @@ mod tests {
     fn test_region_entry_roundtrip() {
         let entry = RegionEntry::new(
             42,
-            MAX_CHUNK_SIZE as u32,
+            MAX_CHUNK_SIZE,
             RegionEntry::chunk_flags(ChunkStatus::Full, true),
-        );
+        )
+        .expect("maximum payload size should fit");
         let bytes = entry.to_bytes();
         let decoded = RegionEntry::from_bytes(bytes);
         assert_eq!(entry, decoded);
@@ -1315,11 +1326,20 @@ mod tests {
     }
 
     #[test]
+    fn region_entry_rejects_size_above_u24_limit() {
+        let error = RegionEntry::new(FIRST_DATA_SECTOR, MAX_CHUNK_SIZE + 1, 0)
+            .expect_err("oversized payload cannot be represented in the location table");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
     fn free_sector_search_reuses_gaps_and_freed_sectors() {
         const GAP: u32 = 5;
-        let first_entry = RegionEntry::new(FIRST_DATA_SECTOR, SECTOR_SIZE as u32 + 1, 0);
+        let first_entry = RegionEntry::new(FIRST_DATA_SECTOR, SECTOR_SIZE + 1, 0)
+            .expect("first entry size should fit");
         let gap_start = FIRST_DATA_SECTOR + 2;
-        let last_entry = RegionEntry::new(gap_start + GAP, SECTOR_SIZE as u32, 0);
+        let last_entry =
+            RegionEntry::new(gap_start + GAP, SECTOR_SIZE, 0).expect("last entry size should fit");
 
         let mut table = RegionTable::new();
         assert_eq!(table.find_free_sectors(1), Some(FIRST_DATA_SECTOR));

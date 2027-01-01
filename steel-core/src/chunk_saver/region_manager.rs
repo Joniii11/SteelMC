@@ -540,7 +540,7 @@ mod tests {
         directory: &Path,
         pos: ChunkPos,
         payload: &[u8],
-        declared_size: u32,
+        declared_size: usize,
     ) -> io::Result<()> {
         fs::create_dir_all(directory).await?;
         let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
@@ -558,7 +558,7 @@ mod tests {
             FIRST_DATA_SECTOR,
             declared_size,
             RegionEntry::chunk_flags(ChunkStatus::Empty, false),
-        );
+        )?;
         let entry_offset = index * REGION_ENTRY_SIZE;
         table[entry_offset..entry_offset + REGION_ENTRY_SIZE].copy_from_slice(&entry.to_bytes());
         file.write_all(&table).await?;
@@ -636,7 +636,7 @@ mod tests {
         let directory = test_directory("zstd");
         let pos = ChunkPos::new(0, 0);
         let payload = b"this is not a zstd frame";
-        write_test_region(&directory, pos, payload, payload.len() as u32)
+        write_test_region(&directory, pos, payload, payload.len())
             .await
             .expect("test region should be written");
 
@@ -682,7 +682,7 @@ mod tests {
         let persistent = test_copy(pos, 0).persistent;
         let encoded = wincode::serialize(&persistent).expect("test chunk should encode");
         let payload = zstd::encode_all(encoded.as_slice(), 1).expect("test chunk should compress");
-        write_test_region(&directory, pos, &payload, payload.len() as u32)
+        write_test_region(&directory, pos, &payload, payload.len())
             .await
             .expect("test region should be written");
 
@@ -751,7 +751,7 @@ mod tests {
         let directory = test_directory("invalid-world-range");
         let pos = ChunkPos::new(0, 0);
         let payload = b"payload must not be decoded";
-        write_test_region(&directory, pos, payload, payload.len() as u32)
+        write_test_region(&directory, pos, payload, payload.len())
             .await
             .expect("test region should be written");
 
@@ -785,7 +785,7 @@ mod tests {
         let directory = test_directory("invalid-status");
         let pos = ChunkPos::new(0, 0);
         let payload = b"payload must not be decoded";
-        write_test_region(&directory, pos, payload, payload.len() as u32)
+        write_test_region(&directory, pos, payload, payload.len())
             .await
             .expect("test region should be written");
 
