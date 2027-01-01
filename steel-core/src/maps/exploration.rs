@@ -323,9 +323,11 @@ impl MapItemSavedData {
     fn finish_exploration(&mut self, preview: &Self, target: &ExplorationTarget) {
         self.center_x = preview.center_x;
         self.center_z = preview.center_z;
-        for (index, &color) in preview.colors.iter().enumerate() {
+
+        for (index, &color) in preview.colors().iter().enumerate() {
             self.update_color((index % MAP_SIZE) as u8, (index / MAP_SIZE) as u8, color);
         }
+
         self.set_exploration(Exploration::Found {
             target: target.pos,
             decoration: target.decoration,
@@ -334,6 +336,10 @@ impl MapItemSavedData {
     }
 
     fn set_exploration(&mut self, exploration: Exploration) {
+        if matches!(exploration, Exploration::NotFound) {
+            self.colors = None;
+        }
+
         self.exploration = Some(exploration);
         self.mark_dirty();
     }

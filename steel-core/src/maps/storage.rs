@@ -20,6 +20,7 @@ use steel_worldgen::structure::start::ExplorationClaimId;
 
 use super::{
     ExplorationSearch, MAP_SIZE, MapBanner, MapFrame, MapItemSavedData,
+    data::MapColors,
     exploration::{Exploration, ExplorationTarget},
 };
 use crate::server::{jobs::ServerJobQueue, worlds::WorldMap};
@@ -234,7 +235,11 @@ impl PersistentMap {
             tracking_position: data.tracking_position,
             unlimited_tracking: data.unlimited_tracking,
             locked: data.locked,
-            colors: data.colors.to_vec(),
+            colors: if matches!(data.exploration, Some(Exploration::NotFound)) {
+                Vec::new()
+            } else {
+                data.colors().to_vec()
+            },
             banners,
             frames,
             exploration: data
@@ -256,17 +261,27 @@ impl PersistentMap {
         data.center_x = self.center_x;
         data.center_z = self.center_z;
         data.locked = self.locked;
-        if self.colors.len() != MAP_SIZE * MAP_SIZE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "map color buffer has {} bytes, expected {}",
-                    self.colors.len(),
-                    MAP_SIZE * MAP_SIZE
-                ),
-            ));
+
+        let failed = matches!(self.exploration, Some(PersistentExploration::NotFound));
+        let had_failed_pixels = failed && !self.colors.is_empty();
+
+        if !failed || had_failed_pixels {
+            let colors =
+                Box::<MapColors>::try_from(self.colors.into_boxed_slice()).map_err(|colors| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "map color buffer has {} bytes, expected {}",
+                            colors.len(),
+                            MAP_SIZE * MAP_SIZE
+                        ),
+                    )
+                })?;
+
+            if !failed {
+                data.colors = Some(colors);
+            }
         }
-        data.colors.copy_from_slice(&self.colors);
         for banner in self.banners {
             let banner = MapBanner {
                 pos: BlockPos::new(banner.pos[0], banner.pos[1], banner.pos[2]),
@@ -312,6 +327,10 @@ impl PersistentMap {
             .transpose()?;
         data.revision = 0;
         data.saved_revision = 0;
+
+        if had_failed_pixels {
+            data.mark_dirty();
+        }
 
         Ok(data)
     }

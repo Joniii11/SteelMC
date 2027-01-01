@@ -30,11 +30,12 @@ use steel_utils::{
     BlockPos, ChunkPos, Identifier,
     locks::SyncMutex,
     random::legacy_random::LegacyRandom,
+    saved_data::names,
     threading::DEBUG_STACK_SIZE,
     types::{Difficulty, GameType},
 };
 
-use super::MapStorage;
+use super::{MapStorage, PersistentMap};
 use crate::maps::{MapItemSavedData, exploration::Exploration};
 use crate::save::SaveDurability;
 use crate::{
@@ -579,7 +580,7 @@ fn run_generation_and_reload() {
         verify_overlapping_claims(&test, &fixture).await;
         let mut named_stack = generate_named_map(&test.world, target_pos);
         test.finish_map(&mut named_stack).await;
-        verify_failed_search_discards_the_map_stack(&test, &fixture).await;
+        let mut failed_stack = verify_failed_search_discards_the_map_stack(&test, &fixture).await;
         let mut undrawn = test.start_treasure_map(target_pos);
         test.wait_until_drawing(&undrawn).await;
         let mut unfinished = test.start_treasure_map(target_pos);
@@ -587,6 +588,26 @@ fn run_generation_and_reload() {
         let stacks = [stack, named_stack];
         let saved = stacks.iter().map(encode_stack).collect::<Vec<_>>();
         test.reopen().await;
+        let failed_id = *failed_stack.get(MAP_ID).expect("failed map identity");
+        let persisted = test
+            .world
+            .saved_data
+            .load_wincode::<PersistentMap>(names::MAP_DATA.with_index(failed_id.id()))
+            .await
+            .expect("read failed map data")
+            .expect("failed map entry");
+        assert!(persisted.colors.is_empty());
+        let failed_data = test
+            .world
+            .get_map_data(failed_id)
+            .expect("reloaded failed map");
+        assert!(failed_data.lock().colors.is_none());
+        assert!(
+            failed_data
+                .lock()
+                .apply_exploration_result(&mut failed_stack)
+        );
+        assert!(failed_stack.is_empty());
         verify_interrupted_preview_resumes(&test, &mut undrawn, &stacks[0], &pixels).await;
         verify_interrupted_search_resumes(&test, &mut unfinished, &stacks[0], &pixels).await;
         verify_interrupted_search_resumes(&test, &mut reserved, &stacks[0], &pixels).await;
@@ -658,7 +679,10 @@ async fn verify_interrupted_search_resumes(
     assert_eq!(data.lock().colors().as_slice(), pixels);
 }
 
-async fn verify_failed_search_discards_the_map_stack(test: &MapWorld, fixture: &VanillaFixture) {
+async fn verify_failed_search_discards_the_map_stack(
+    test: &MapWorld,
+    fixture: &VanillaFixture,
+) -> ItemStack {
     let empty = fixture
         .overworld
         .chunks
@@ -679,8 +703,13 @@ async fn verify_failed_search_discards_the_map_stack(test: &MapWorld, fixture: &
         },
     );
     test.assert_blank(&stack);
+    let data = MapItem::get_saved_data(&test.world, &stack).expect("map data");
+    data.lock().set_color(0, 0, 0);
+    let late_copy = stack.clone();
     test.finish_map(&mut stack).await;
     assert!(stack.is_empty());
+    assert!(data.lock().colors.is_none());
+    late_copy
 }
 
 async fn reserve_destination_before_publishing(
