@@ -13,6 +13,7 @@ mod terrain;
 mod world;
 
 pub use data::{MapBanner, MapFrame, MapItemSavedData};
+pub(crate) use exploration::ExplorationFailureNotice;
 pub use exploration::ExplorationSearch;
 pub(crate) use storage::{DomainMaps, MapStorage};
 

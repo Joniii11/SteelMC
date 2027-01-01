@@ -3,28 +3,36 @@
 //! Vanilla blocks the tick until the search ends. Steel hands out the map at once
 //! and keeps the search in its saved data, so the map stays blank until then. The
 //! item updates when the search finishes in its origin container, when viewed in a
-//! menu, or the next time it is carried or framed, and becomes an empty map when
-//! no target was found.
+//! menu, or the next time it is carried or framed. It is discarded if the search
+//! finds no target.
 
-use std::{io, slice, sync::Arc};
+use std::{borrow::Cow, io, slice, sync::Arc};
+
+use text_components::{TextComponent, translation::TranslatedMessage};
 
 use steel_registry::{
-    data_components::vanilla_components::{MAP_DECORATIONS, MAP_ID},
+    data_components::vanilla_components::{CUSTOM_NAME, ITEM_NAME, MAP_DECORATIONS, MAP_ID},
     item_stack::ItemStack,
     map_decoration_type::MapDecorationTypeRef,
     structure::StructureRef,
-    vanilla_items,
 };
 use steel_utils::{BlockPos, TICKS_PER_SECOND, locks::SyncMutex};
 
 use super::{MAP_SIZE, MapItemSavedData, job::MapJob};
 use crate::{
     inventory::lock::ContainerLockGuard,
+    player::Player,
     server::jobs::{JobPoll, ServerJob, ServerJobContext},
     world::World,
 };
 
 const TARGET_MARKER_KEY: &str = "+";
+// The translation key lets us remove the suffix without altering player-authored text.
+const GENERATING_NAME_SUFFIX: TextComponent = TextComponent::translated(TranslatedMessage {
+    key: Cow::Borrowed("steel.map.exploration.generating"),
+    fallback: Some(Cow::Borrowed(" (Generating…)")),
+    args: None,
+});
 
 /// Wait before the first retry of a failed search. Doubles with each further failure.
 const INITIAL_RETRY_DELAY_TICKS: u32 = 5 * TICKS_PER_SECOND as u32;
@@ -69,6 +77,16 @@ pub(super) enum Exploration {
         decoration: MapDecorationTypeRef,
     },
     NotFound,
+}
+
+pub(crate) struct ExplorationFailureNotice;
+
+impl ExplorationFailureNotice {
+    pub(crate) fn send(self, player: &Player) {
+        player.send_action_bar(TextComponent::const_plain(
+            "No destination found for this exploration map.",
+        ));
+    }
 }
 
 impl MapItemSavedData {
@@ -153,16 +171,62 @@ impl MapItemSavedData {
         )
     }
 
-    /// Brings a stack up to date if it refers to a completed exploration map.
-    /// Returns whether the stack changed.
-    pub(crate) fn refresh_exploration_stack(world: &World, stack: &mut ItemStack) -> bool {
+    /// Brings a stack up to date and returns a failure notice for its viewer, if any.
+    /// Send the notice after releasing the stack's container lock.
+    pub(crate) fn refresh_exploration_stack(
+        world: &World,
+        stack: &mut ItemStack,
+        viewer: Option<&Player>,
+    ) -> (bool, Option<ExplorationFailureNotice>) {
+        if stack.is_empty() {
+            return (false, None);
+        }
         let Some(id) = stack.get(MAP_ID).copied() else {
-            return false;
+            return (false, None);
         };
         let Some(data) = world.get_map_data(id) else {
-            return false;
+            return (false, None);
         };
-        data.lock().apply_exploration_result(stack)
+        let mut data = data.lock();
+        let notice = viewer.and_then(|viewer| data.track_exploration_viewer(viewer));
+        (data.apply_exploration_result(stack), notice)
+    }
+
+    fn track_exploration_viewer(&mut self, player: &Player) -> Option<ExplorationFailureNotice> {
+        let failed = match self.exploration {
+            Some(Exploration::Searching(_) | Exploration::Drawing(_)) => false,
+            Some(Exploration::NotFound) => true,
+            Some(Exploration::Found { .. }) | None => return None,
+        };
+        let session = Arc::downgrade(&player.session);
+        self.exploration_viewers
+            .retain(|viewer| viewer.strong_count() > 0);
+        if self
+            .exploration_viewers
+            .iter()
+            .any(|viewer| viewer.ptr_eq(&session))
+        {
+            return None;
+        }
+        // Viewers registered before the result get the notice from the search job.
+        self.exploration_viewers.push(session);
+        failed.then_some(ExplorationFailureNotice)
+    }
+
+    fn finish_without_target(data: &SyncMutex<Self>) {
+        let sessions = {
+            let mut data = data.lock();
+            data.set_exploration(Exploration::NotFound);
+            data.exploration_viewers
+                .iter()
+                .filter_map(|viewer| viewer.upgrade())
+                .collect::<Vec<_>>()
+        };
+        for session in sessions {
+            if let Some(player) = session.current_player() {
+                ExplorationFailureNotice.send(&player);
+            }
+        }
     }
 
     /// Brings a stack of this map up to date with its search. Returns whether the
@@ -173,11 +237,12 @@ impl MapItemSavedData {
         }
         match &self.exploration {
             Some(Exploration::Found { target, decoration }) => {
+                let name_changed = Self::clear_generating_name(stack);
                 let is_marked = stack.get(MAP_DECORATIONS).is_some_and(|decorations| {
                     decorations.decorations().get(TARGET_MARKER_KEY).is_some()
                 });
                 if is_marked {
-                    return false;
+                    return name_changed;
                 }
                 Self::add_target_decoration(
                     stack,
@@ -188,14 +253,52 @@ impl MapItemSavedData {
                 true
             }
             Some(Exploration::NotFound) => {
-                // Intentionally diverges from vanilla's discardIfNotValidMap: deleting a map
-                // after the player already saw or took it feels broken, so fall back to an
-                // empty map instead.
-                *stack = ItemStack::with_count(&vanilla_items::MAP, stack.count());
+                *stack = ItemStack::empty();
                 true
             }
-            Some(Exploration::Searching(_) | Exploration::Drawing(_)) | None => false,
+            Some(Exploration::Searching(_) | Exploration::Drawing(_)) => {
+                Self::show_generating_name(stack)
+            }
+            None => false,
         }
+    }
+
+    fn show_generating_name(stack: &mut ItemStack) -> bool {
+        let (component, name) = match stack.get(CUSTOM_NAME) {
+            Some(name) => (CUSTOM_NAME, Some(name)),
+            None => (ITEM_NAME, stack.get(ITEM_NAME)),
+        };
+        let Some(name) = name else {
+            return false;
+        };
+        if name.children.last() == Some(&GENERATING_NAME_SUFFIX) {
+            return false;
+        }
+        let mut name = name.clone();
+        name.children.push(GENERATING_NAME_SUFFIX);
+        stack.set(component, name);
+        true
+    }
+
+    fn clear_generating_name(stack: &mut ItemStack) -> bool {
+        let original = |name: &TextComponent| {
+            if name.children.last() != Some(&GENERATING_NAME_SUFFIX) {
+                return None;
+            }
+            let mut name = name.clone();
+            name.children.pop();
+            Some(name)
+        };
+        let item_name = stack.get(ITEM_NAME).and_then(original);
+        let custom_name = stack.get(CUSTOM_NAME).and_then(original);
+        let changed = item_name.is_some() || custom_name.is_some();
+        if let Some(name) = item_name {
+            stack.set(ITEM_NAME, name);
+        }
+        if let Some(name) = custom_name {
+            stack.set(CUSTOM_NAME, name);
+        }
+        changed
     }
 
     fn finish_exploration(&mut self, preview: &Self, target: &ExplorationTarget) {
@@ -208,6 +311,7 @@ impl MapItemSavedData {
             target: target.pos,
             decoration: target.decoration,
         });
+        self.exploration_viewers = Vec::new();
     }
 
     fn set_exploration(&mut self, exploration: Exploration) {
@@ -297,7 +401,7 @@ impl ExplorationSearch {
             )
             .await?;
         let Some(target) = target else {
-            data.lock().set_exploration(Exploration::NotFound);
+            MapItemSavedData::finish_without_target(data);
             MapItemSavedData::refresh_origin_container(data, self.origin, world);
             return Ok(());
         };

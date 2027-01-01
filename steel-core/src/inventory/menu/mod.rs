@@ -25,7 +25,7 @@ use crate::inventory::container::Container as _;
 use crate::inventory::container::CraftingContainer;
 use crate::inventory::menu::kinds::InventoryKind;
 use crate::loot::OperationResult;
-use crate::maps::MapItemSavedData;
+use crate::maps::{ExplorationFailureNotice, MapItemSavedData};
 use crate::player::player_inventory::Prediction;
 use crate::{
     inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef},
@@ -249,8 +249,12 @@ impl Menu {
             return;
         };
         let Self { behavior, kind, .. } = self;
-        Self::refresh_exploration_maps(behavior, &mut guard, player);
+        let notices = Self::refresh_exploration_maps(behavior, &mut guard, player);
         kind.on_open(behavior, &mut guard, player);
+        drop(guard);
+        for notice in notices {
+            notice.send(player);
+        }
     }
 
     /// Runs the kind's `on_tick` hook. Called once per server tick while open.
@@ -259,25 +263,42 @@ impl Menu {
             return;
         };
         let Self { behavior, kind, .. } = self;
-        Self::refresh_exploration_maps(behavior, &mut guard, player);
+        let notices = Self::refresh_exploration_maps(behavior, &mut guard, player);
         kind.on_tick(behavior, &mut guard, player);
+        drop(guard);
+        for notice in notices {
+            notice.send(player);
+        }
     }
 
     fn refresh_exploration_maps(
         behavior: &mut MenuBehavior,
         guard: &mut ContainerLockGuard,
         player: &Player,
-    ) {
+    ) -> Vec<ExplorationFailureNotice> {
         let world = player.get_world();
+        let mut notices = Vec::new();
         for slot in behavior.slots() {
             if slot.is_fake() {
                 continue;
             }
-            if MapItemSavedData::refresh_exploration_stack(&world, slot.get_item_mut(guard)) {
+            let (changed, notice) = MapItemSavedData::refresh_exploration_stack(
+                &world,
+                slot.get_item_mut(guard),
+                Some(player),
+            );
+            if changed {
                 slot.set_changed(guard);
             }
+            notices.extend(notice);
         }
-        MapItemSavedData::refresh_exploration_stack(&world, behavior.carried_mut());
+        let (_, notice) = MapItemSavedData::refresh_exploration_stack(
+            &world,
+            behavior.carried_mut(),
+            Some(player),
+        );
+        notices.extend(notice);
+        notices
     }
 
     /// Shift-click (quick move) for a slot: the kind's override if any, else the
