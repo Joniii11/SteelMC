@@ -303,11 +303,7 @@ impl<N: DimensionNoises + NoiseSpawnTarget> ChunkGenerator for VanillaGenerator<
     }
 
     fn noise_biomes(&self, positions: &[IVec3]) -> Vec<BiomeRef> {
-        let mut sampler = self.biome_source.chunk_sampler();
-        positions
-            .iter()
-            .map(|pos| sampler.sample(pos.x, pos.y, pos.z))
-            .collect()
+        self.biome_source.chunk_sampler().sample_batch(positions)
     }
 
     fn find_closest_biome_3d(

@@ -17,10 +17,14 @@
 //! generation order, and better L1 locality since the cache lives on the sampler struct
 //! alongside the column cache. The only cost is one cold start per chunk (1/1536 lookups).
 
-use rustc_hash::FxHashSet;
+use std::hash::BuildHasher;
+
+use glam::IVec3;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use steel_registry::biome::BiomeRef;
 use steel_registry::vanilla_biomes;
+use steel_utils::climate::TargetPoint;
 use steel_utils::mth::out_from_origin;
 use steel_utils::random::Random as _;
 use steel_utils::random::legacy_random::LegacyRandom;
@@ -34,6 +38,8 @@ use steel_worldgen::multi_noise::{
 use steel_worldgen::noise::EndIslands;
 
 use super::{NetherClimateSampler, OverworldClimateSampler};
+
+const CLIMATE_BATCH_CACHE_ENTRIES: usize = 256;
 
 /// A generator's biome source.
 ///
@@ -277,6 +283,18 @@ impl ChunkBiomeSampler<'_> {
         }
     }
 
+    /// Samples quart positions in input order, preserving the biome lookup hint at ties.
+    pub fn sample_batch(&mut self, positions: &[IVec3]) -> Vec<BiomeRef> {
+        if let Self::Overworld(sampler) = self {
+            return sampler.sample_batch(positions);
+        }
+
+        positions
+            .iter()
+            .map(|pos| self.sample(pos.x, pos.y, pos.z))
+            .collect()
+    }
+
     /// Pre-populate the per-chunk flat-noise grid so a full-chunk biome fill
     /// reuses vanilla's `NoiseChunk.FlatCache` (O(1) column lookups) instead of
     /// recomputing flat (xz-only) climate noise for every quart cell.
@@ -382,11 +400,38 @@ pub struct OverworldChunkBiomeSampler<'a> {
 
 impl OverworldChunkBiomeSampler<'_> {
     fn sample(&mut self, quart_x: i32, quart_y: i32, quart_z: i32) -> BiomeRef {
-        let target =
-            self.source
-                .climate_sampler
-                .sample(quart_x, quart_y, quart_z, &mut self.column_cache);
+        let target = self.sample_climate(quart_x, quart_y, quart_z);
+
         get_overworld_biome_cached(&target, &mut self.biome_cache)
+    }
+
+    fn sample_climate(&mut self, quart_x: i32, quart_y: i32, quart_z: i32) -> TargetPoint {
+        self.source
+            .climate_sampler
+            .sample(quart_x, quart_y, quart_z, &mut self.column_cache)
+    }
+
+    fn sample_batch(&mut self, positions: &[IVec3]) -> Vec<BiomeRef> {
+        let mut climate = [None; CLIMATE_BATCH_CACHE_ENTRIES];
+
+        positions
+            .iter()
+            .map(|&pos| {
+                let slot = &mut climate
+                    [FxBuildHasher.hash_one(pos) as usize % CLIMATE_BATCH_CACHE_ENTRIES];
+
+                let target = match *slot {
+                    Some((cached_pos, target)) if cached_pos == pos => target,
+                    _ => {
+                        let target = self.sample_climate(pos.x, pos.y, pos.z);
+                        *slot = Some((pos, target));
+                        target
+                    }
+                };
+
+                get_overworld_biome_cached(&target, &mut self.biome_cache)
+            })
+            .collect()
     }
 
     fn init_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32) {
