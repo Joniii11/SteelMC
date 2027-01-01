@@ -19,11 +19,8 @@ const ENTITY_REGION_MAGIC: [u8; 4] = *b"STLE";
 ///
 /// Also increment this when a chunk format change discards old chunks, because
 /// their saved entities would join the ones spawned in the regenerated chunk.
-/// v2: Discarded columns saved for chunks older than chunk format v27.
-/// v3: 8-byte region table entries; discarded columns for chunks older than chunk format v28.
-/// v4: Recorded MC `data_version`, keyed `PersistentEntity` base fields into `nbt_data`,
-///     and discarded columns for chunks older than chunk format v29.
-const ENTITY_FORMAT_VERSION: u16 = 4;
+/// v1: Initial entity column format with keyed entity NBT and MC `data_version`.
+const ENTITY_FORMAT_VERSION: u16 = 1;
 
 /// All saved root entities belonging to one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]

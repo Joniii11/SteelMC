@@ -69,15 +69,13 @@ pub const REGION_MAGIC: [u8; 4] = *b"STLR";
 /// v24: Added chunk inhabited-time persistence.
 /// v25: Moved POI persistence to a dedicated column store.
 /// v26: Stored biomes per block and added the biomes sampled during generation.
-/// v27: Moved Full-chunk runtime entity persistence to a dedicated entity column store,
-///      page-aligned the 16-byte unified region table at offset 4096 with per-store sector
-///      size in Sector 0, and enabled zstd frame checksums.
-/// v28: Packed payloads into 512-byte sectors and shrank table entries to 8 bytes.
-/// v29: Recorded MC `data_version`, moved `structure_starts` to the chunk prefix,
-///      dropped `last_modified` and redundant palette `bits_per_entry`, added homogeneous
+/// v27: Moved Full-chunk runtime entities to a dedicated entity column store and
+///      adopted 512-byte sectors, 8-byte region table entries, and zstd frame checksums.
+///      Recorded MC `data_version`, moved `structure_starts` to the chunk prefix,
+///      removed `last_modified` and redundant palette `bits_per_entry`, added homogeneous
 ///      light variants with fixed-size light/heightmap arrays, and keyed `PersistentEntity`
 ///      base fields into `nbt_data`.
-pub const FORMAT_VERSION: u16 = 29;
+pub const FORMAT_VERSION: u16 = 27;
 
 /// Number of chunks per region side (32×32 = 1024 chunks per region).
 pub const REGION_SIZE: usize = 32;
