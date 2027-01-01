@@ -2,8 +2,9 @@ use std::{io, sync::Arc};
 
 use steel_registry::structure::StructureRef;
 use steel_utils::{BlockPos, ChunkPos, Identifier};
+use steel_worldgen::structure::start::ExplorationClaimId;
 
-use super::chunk_io::MapChunk;
+use super::{chunk_io::MapChunk, exploration::ExplorationDestinations};
 use crate::{
     chunk::{chunk_holder::ChunkHolder, status::ChunkStatus},
     chunk_saver::ChunkStructureInfo,
@@ -24,6 +25,7 @@ pub(super) struct MapStructureSearch {
     plan: StructureLocatePlan,
     origin: BlockPos,
     create_reference: bool,
+    claim: Option<ExplorationClaimId>,
 }
 
 enum SavedStructureInfo {
@@ -51,9 +53,17 @@ impl SavedStructureInfo {
         }
     }
 
-    fn presence(&self, key: &Identifier, require_unreferenced: bool) -> Option<bool> {
+    fn presence(
+        &self,
+        key: &Identifier,
+        require_unreferenced: bool,
+        claim: Option<ExplorationClaimId>,
+    ) -> Option<bool> {
         match self {
-            Self::Known(info) => Some(info.contains(key, require_unreferenced)),
+            Self::Known(info) => Some(match (require_unreferenced, claim) {
+                (true, Some(claim)) => info.can_claim(key, claim),
+                _ => info.contains(key, require_unreferenced),
+            }),
             _ => None,
         }
     }
@@ -65,6 +75,7 @@ impl MapStructureSearch {
         structures: &[StructureRef],
         origin: BlockPos,
         create_reference: bool,
+        claim: Option<ExplorationClaimId>,
     ) -> Option<Self> {
         let plan = Self::plan(world, structures)?;
         Some(Self {
@@ -72,6 +83,7 @@ impl MapStructureSearch {
             plan,
             origin,
             create_reference,
+            claim,
         })
     }
 
@@ -105,8 +117,14 @@ impl MapStructureSearch {
 
     fn known_presence(&self, holder: &ChunkHolder, key: &Identifier) -> Option<bool> {
         let chunk = holder.try_chunk(ChunkStatus::StructureStarts)?;
+
         Some(chunk.structure_starts().get(key).is_some_and(|start| {
-            !start.pieces.is_empty() && (!self.create_reference || start.references == 0)
+            !start.pieces.is_empty()
+                && (!self.create_reference
+                    || start.references == 0
+                    || self
+                        .claim
+                        .is_some_and(|claim| start.exploration_claim == Some(claim)))
         }))
     }
 
@@ -115,7 +133,7 @@ impl MapStructureSearch {
         candidate: StructureLocateCandidate,
         lookahead: &mut MapStructureLookahead,
         remaining: &[StructureLocateCandidate],
-        claims: &StructureClaims,
+        claims: &mut StructureClaims,
     ) -> io::Result<bool> {
         let Some(structures) = self.plan.structures_for_candidate(candidate) else {
             return Err(io::Error::other("structure candidate lost its placement"));
@@ -134,8 +152,9 @@ impl MapStructureSearch {
                 known = self
                     .current_structure_chunk(candidate.chunk_pos)
                     .and_then(|holder| self.known_presence(&holder, key))
-                    .or_else(|| saved.presence(key, self.create_reference));
+                    .or_else(|| saved.presence(key, self.create_reference, self.claim));
             }
+
             if known == Some(false) {
                 continue;
             }
@@ -169,7 +188,7 @@ impl MapStructureSearch {
                 .ok_or_else(|| io::Error::other("structure candidate lost readiness"))?;
             let found = if self.create_reference {
                 claims
-                    .try_claim(loaded, key, ClaimTarget::Destination)
+                    .try_claim(loaded, key, ClaimTarget::Destination(self.claim))
                     .await?
             } else {
                 self.known_presence(&loaded.holder, key)
@@ -188,8 +207,10 @@ impl MapStructureSearch {
         lookahead_limit: usize,
     ) -> io::Result<Option<BlockPos>> {
         let runtime = Arc::clone(&self.world.chunk_map.chunk_runtime);
-        StructureClaims::run(&runtime, |claims| async move {
-            self.find_in_order(radius, lookahead_limit, &claims).await
+
+        StructureClaims::run(&runtime, |mut claims| async move {
+            self.find_in_order(radius, lookahead_limit, &mut claims)
+                .await
         })
         .await
     }
@@ -198,7 +219,7 @@ impl MapStructureSearch {
         &self,
         radius: i32,
         lookahead_limit: usize,
-        claims: &StructureClaims,
+        claims: &mut StructureClaims,
     ) -> io::Result<Option<BlockPos>> {
         let mut lookahead = MapStructureLookahead::new(lookahead_limit)?;
         let mut nearest: Option<BlockPos> = None;
@@ -300,7 +321,26 @@ impl World {
         search_radius: i32,
         skip_known_structures: bool,
     ) -> io::Result<Option<BlockPos>> {
-        let Some(search) = MapStructureSearch::new(self, structures, origin, skip_known_structures)
+        self.search_map_structures(
+            structures,
+            origin,
+            search_radius,
+            skip_known_structures,
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn search_map_structures(
+        self: &Arc<Self>,
+        structures: &[StructureRef],
+        origin: BlockPos,
+        search_radius: i32,
+        skip_known_structures: bool,
+        claim: Option<ExplorationClaimId>,
+    ) -> io::Result<Option<BlockPos>> {
+        let Some(search) =
+            MapStructureSearch::new(self, structures, origin, skip_known_structures, claim)
         else {
             return Ok(None);
         };
@@ -317,8 +357,9 @@ impl World {
         origin: BlockPos,
     ) -> io::Result<()> {
         let world = Arc::clone(self);
-        let structures = structures.to_vec();
-        StructureClaims::run(&self.chunk_map.chunk_runtime, |claims| async move {
+
+        let structures = ExplorationDestinations::from_slice(structures);
+        StructureClaims::run(&self.chunk_map.chunk_runtime, |mut claims| async move {
             claims.claim_at_origin(&world, &structures, origin).await
         })
         .await

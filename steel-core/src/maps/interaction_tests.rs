@@ -358,13 +358,14 @@ fn carried_exploration_map_stays_blank_until_its_search_ends() {
     let world = &fixture.world;
     assert!(world.players.insert(Arc::clone(&player)));
     let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 0, true, true, world.key.clone());
-    data.exploration = Some(Exploration::Searching(ExplorationSearch {
-        destinations: Vec::new(),
+    data.exploration = Some(Exploration::searching(ExplorationSearch {
+        destinations: Default::default(),
         origin: POS,
         radius: 0,
         skip_known_structures: false,
         decoration: &vanilla_map_decoration_types::RED_X,
     }));
+
     let id = world.add_map_data(data);
     let data = world.get_map_data(id).expect("map data");
     let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
@@ -438,13 +439,14 @@ fn open_menu_refreshes_completed_exploration_maps() {
     let chest_ref = chest_entity.container_ref().expect("chest container");
 
     let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
-    data.exploration = Some(Exploration::Searching(ExplorationSearch {
-        destinations: Vec::new(),
+    data.exploration = Some(Exploration::searching(ExplorationSearch {
+        destinations: Default::default(),
         origin: POS,
         radius: 0,
         skip_known_structures: false,
         decoration: &vanilla_map_decoration_types::RED_X,
     }));
+
     let id = world.add_map_data(data);
     let data = world.get_map_data(id).expect("map data");
     let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
@@ -558,13 +560,14 @@ fn failed_search_notifies_the_viewer_and_clears_its_origin_chest_slot() {
     *world.maps.read().jobs.write() = Arc::downgrade(&jobs);
 
     let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
-    data.exploration = Some(Exploration::Searching(ExplorationSearch {
-        destinations: Vec::new(),
+    data.exploration = Some(Exploration::searching(ExplorationSearch {
+        destinations: Default::default(),
         origin: POS,
         radius: 0,
         skip_known_structures: false,
         decoration: &vanilla_map_decoration_types::RED_X,
     }));
+
     let id = world.add_map_data(data);
     let data = world.get_map_data(id).expect("origin map data");
     let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
@@ -635,13 +638,14 @@ fn failed_search_retries_without_blocking_shutdown() {
     *world.maps.read().jobs.write() = Arc::downgrade(&jobs);
 
     let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
-    data.exploration = Some(Exploration::Searching(ExplorationSearch {
-        destinations: Vec::new(),
+    data.exploration = Some(Exploration::searching(ExplorationSearch {
+        destinations: Default::default(),
         origin: POS,
         radius: 0,
         skip_known_structures: true,
         decoration: &vanilla_map_decoration_types::RED_X,
     }));
+
     let id = world.add_map_data(data);
     let data = world.get_map_data(id).expect("map data");
     let tick_until = |done: &dyn Fn() -> bool| {
@@ -659,7 +663,7 @@ fn failed_search_retries_without_blocking_shutdown() {
     MapItemSavedData::resume_exploration(&data, &world);
     let search_failed = tick_until(&|| !jobs.has_required_shutdown_work());
     let retry_is_queued = !jobs.is_empty();
-    let still_searching = matches!(data.lock().exploration, Some(Exploration::Searching(_)));
+    let still_searching = matches!(data.lock().exploration, Some(Exploration::Searching(..)));
 
     fs::remove_file(&region).expect("repair region");
     let completed = tick_until(&|| matches!(data.lock().exploration, Some(Exploration::NotFound)));

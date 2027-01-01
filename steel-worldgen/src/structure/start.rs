@@ -2,13 +2,20 @@ use core::slice;
 use std::vec;
 
 use rustc_hash::FxHashMap;
+use wincode::{SchemaRead, SchemaWrite};
 
 use steel_registry::structure::TerrainAdjustment;
 use steel_utils::{BlockPos, BoundingBox, ChunkPos, Identifier};
 
 use crate::structure::StructurePiece;
 
-/// A structure start placed in a chunk. Vanilla's `StructureStart` — invalid (empty)
+const UUID_SIZE_BYTES: usize = 16;
+
+/// uuid identifying an exploration search across retries and restarts
+#[derive(Debug, Clone, Copy, PartialEq, Eq, SchemaRead, SchemaWrite)]
+pub struct ExplorationClaimId(pub [u8; UUID_SIZE_BYTES]);
+
+/// A structure start placed in a chunk. Vanilla's `StructureStart` - invalid (empty)
 /// starts are not stored.
 #[derive(Debug, Clone)]
 pub struct StructureStart {
@@ -20,6 +27,8 @@ pub struct StructureStart {
     /// [`StructureReferenceMap`]; generating per-chunk structure references does
     /// not increment this counter.
     pub references: i32,
+    /// lets the same search reuse its reservation after an interruption
+    pub exploration_claim: Option<ExplorationClaimId>,
     /// Pieces composing this structure.
     pub pieces: Vec<StructurePiece>,
     /// Bounding-box inflation applied at construction. Vanilla inflates by 12
@@ -60,6 +69,7 @@ impl StructureStart {
             structure,
             chunk_pos,
             references: 0,
+            exploration_claim: None,
             pieces,
             bb_inflate,
             terrain_adjustment,

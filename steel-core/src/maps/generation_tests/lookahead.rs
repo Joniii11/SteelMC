@@ -63,8 +63,10 @@ fn run_search(fixture: &VanillaFixture, ahead: bool) -> SearchResult {
             &[&vanilla_structures::STRUCTURE_BURIED_TREASURE],
             origin,
             true,
+            None,
         )
         .expect("treasure placement");
+
         let limit = if ahead {
             test.world.chunk_map.max_running_generation_tasks()
         } else {

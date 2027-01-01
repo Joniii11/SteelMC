@@ -16,6 +16,7 @@ use steel_utils::{
     locks::{AsyncMutex, SyncMutex, SyncRwLock},
     saved_data::{SavedDataManager, names},
 };
+use steel_worldgen::structure::start::ExplorationClaimId;
 
 use super::{
     ExplorationSearch, MAP_SIZE, MapBanner, MapFrame, MapItemSavedData,
@@ -59,21 +60,44 @@ struct PersistentMap {
 enum PersistentExploration {
     Searching {
         destinations: Vec<Identifier>,
-        origin: [i32; 3],
+        origin: PersistentBlockPos,
         radius: i32,
-        skip_known_structures: bool,
+        claim: Option<ExplorationClaimId>,
         decoration: Identifier,
     },
     Found {
-        target: [i32; 3],
+        target: PersistentBlockPos,
         decoration: Identifier,
     },
     NotFound,
     Drawing {
-        target: [i32; 3],
-        origin: [i32; 3],
+        target: PersistentBlockPos,
+        origin: PersistentBlockPos,
         decoration: Identifier,
     },
+}
+
+#[derive(SchemaRead, SchemaWrite)]
+struct PersistentBlockPos {
+    x: i32,
+    y: i32,
+    z: i32,
+}
+
+impl From<BlockPos> for PersistentBlockPos {
+    fn from(pos: BlockPos) -> Self {
+        Self {
+            x: pos.x(),
+            y: pos.y(),
+            z: pos.z(),
+        }
+    }
+}
+
+impl From<PersistentBlockPos> for BlockPos {
+    fn from(pos: PersistentBlockPos) -> Self {
+        Self::new(pos.x, pos.y, pos.z)
+    }
 }
 
 #[derive(SchemaRead, SchemaWrite)]
@@ -93,25 +117,25 @@ struct PersistentFrame {
 impl PersistentExploration {
     fn capture(exploration: &Exploration) -> Self {
         match exploration {
-            Exploration::Searching(search) => Self::Searching {
+            Exploration::Searching(search, claim) => Self::Searching {
                 destinations: search
                     .destinations
                     .iter()
                     .map(|structure| structure.key.clone())
                     .collect(),
-                origin: search.origin.0.to_array(),
+                origin: search.origin.into(),
                 radius: search.radius,
-                skip_known_structures: search.skip_known_structures,
+                claim: *claim,
                 decoration: search.decoration.key.clone(),
             },
             Exploration::Found { target, decoration } => Self::Found {
-                target: target.0.to_array(),
+                target: (*target).into(),
                 decoration: decoration.key.clone(),
             },
             Exploration::NotFound => Self::NotFound,
             Exploration::Drawing(target) => Self::Drawing {
-                target: target.pos.0.to_array(),
-                origin: target.origin.0.to_array(),
+                target: target.pos.into(),
+                origin: target.origin.into(),
                 decoration: target.decoration.key.clone(),
             },
         }
@@ -121,40 +145,40 @@ impl PersistentExploration {
         Ok(match self {
             Self::Searching {
                 destinations,
-                origin: [x, y, z],
+                origin,
                 radius,
-                skip_known_structures,
+                claim,
                 decoration,
-            } => Exploration::Searching(ExplorationSearch {
-                destinations: destinations
-                    .iter()
-                    .map(|key| {
-                        REGISTRY
-                            .structures
-                            .by_key(key)
-                            .ok_or_else(|| Self::unregistered("structure", key))
-                    })
-                    .collect::<io::Result<_>>()?,
-                origin: BlockPos::new(x, y, z),
-                radius,
-                skip_known_structures,
-                decoration: Self::decoration(&decoration)?,
-            }),
-            Self::Found {
-                target: [x, y, z],
-                decoration,
-            } => Exploration::Found {
-                target: BlockPos::new(x, y, z),
+            } => Exploration::Searching(
+                ExplorationSearch {
+                    destinations: destinations
+                        .iter()
+                        .map(|key| {
+                            REGISTRY
+                                .structures
+                                .by_key(key)
+                                .ok_or_else(|| Self::unregistered("structure", key))
+                        })
+                        .collect::<io::Result<_>>()?,
+                    origin: origin.into(),
+                    radius,
+                    skip_known_structures: claim.is_some(),
+                    decoration: Self::decoration(&decoration)?,
+                },
+                claim,
+            ),
+            Self::Found { target, decoration } => Exploration::Found {
+                target: target.into(),
                 decoration: Self::decoration(&decoration)?,
             },
             Self::NotFound => Exploration::NotFound,
             Self::Drawing {
-                target: [x, y, z],
-                origin: [origin_x, origin_y, origin_z],
+                target,
+                origin,
                 decoration,
             } => Exploration::Drawing(ExplorationTarget {
-                pos: BlockPos::new(x, y, z),
-                origin: BlockPos::new(origin_x, origin_y, origin_z),
+                pos: target.into(),
+                origin: origin.into(),
                 decoration: Self::decoration(&decoration)?,
             }),
         })
@@ -281,12 +305,14 @@ impl PersistentMap {
             );
             data.frames.insert(frame.pos.0.to_array(), frame);
         }
+
         data.exploration = self
             .exploration
             .map(PersistentExploration::restore)
             .transpose()?;
         data.revision = 0;
         data.saved_revision = 0;
+
         Ok(data)
     }
 }

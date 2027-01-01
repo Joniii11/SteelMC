@@ -53,6 +53,8 @@ use crate::{
 #[path = "generation_tests/lookahead.rs"]
 mod lookahead;
 
+const ORIGIN_PLACEMENT_RADIUS: i32 = 0;
+
 #[derive(Deserialize)]
 struct VanillaFixture {
     seed: i64,
@@ -539,8 +541,13 @@ fn run_generation_and_reload() {
             (marker.x(), marker.z()),
             (f64::from(target_pos.x()), f64::from(target_pos.z()))
         );
+
         let data = test.world.get_map_data(id).expect("created map data");
-        let pixels = data.lock().colors().to_vec();
+        let (scale, pixels) = {
+            let data = data.lock();
+            (data.scale, data.colors().to_vec())
+        };
+
         assert!(
             pixels.iter().any(|color| *color != 0),
             "coastal vanilla target must render a biome preview"
@@ -553,7 +560,12 @@ fn run_generation_and_reload() {
             ))
             .await
             .expect("target chunk");
-        verify_concurrent_destination_claims(&test, target_pos).await;
+
+        let origin =
+            BlockPos::new(target_pos.x(), target.bounding_box.max_y, target_pos.z()).above();
+        let mut reserved =
+            reserve_destination_before_publishing(&test, origin, target_pos, scale).await;
+
         assert_eq!(
             target_start
                 .holder
@@ -577,6 +589,7 @@ fn run_generation_and_reload() {
         test.reopen().await;
         verify_interrupted_preview_resumes(&test, &mut undrawn, &stacks[0], &pixels).await;
         verify_interrupted_search_resumes(&test, &mut unfinished, &stacks[0], &pixels).await;
+        verify_interrupted_search_resumes(&test, &mut reserved, &stacks[0], &pixels).await;
         verify_saved_structure_fast_path(&test, target_chunk, target_pos).await;
         for (bytes, stack) in saved.iter().zip(&stacks) {
             let borrowed =
@@ -658,7 +671,7 @@ async fn verify_failed_search_discards_the_map_stack(test: &MapWorld, fixture: &
         &mut stack,
         1,
         ExplorationSearch {
-            destinations: vec![&vanilla_structures::STRUCTURE_BURIED_TREASURE],
+            destinations: [&*vanilla_structures::STRUCTURE_BURIED_TREASURE].into(),
             origin: BlockPos::new(empty.x * 16 + 8, 64, empty.z * 16 + 8),
             radius: 0,
             skip_known_structures: false,
@@ -670,24 +683,62 @@ async fn verify_failed_search_discards_the_map_stack(test: &MapWorld, fixture: &
     assert!(stack.is_empty());
 }
 
-async fn verify_concurrent_destination_claims(test: &MapWorld, origin: BlockPos) {
-    let structures: [StructureRef; 1] = [&vanilla_structures::STRUCTURE_BURIED_TREASURE];
-    let search = || {
-        test.world
-            .find_nearest_map_structure(&structures, origin, 0, true)
+async fn reserve_destination_before_publishing(
+    test: &MapWorld,
+    origin: BlockPos,
+    target: BlockPos,
+    scale: i8,
+) -> ItemStack {
+    let structures = [&*vanilla_structures::STRUCTURE_BURIED_TREASURE];
+    let [(first, first_claim), (second, second_claim)] = std::array::from_fn(|_| {
+        let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
+
+        MapItemSavedData::start_exploration(
+            &test.world,
+            &mut stack,
+            scale,
+            ExplorationSearch {
+                destinations: structures.into(),
+                origin,
+                radius: ORIGIN_PLACEMENT_RADIUS,
+                skip_known_structures: true,
+                decoration: &vanilla_map_decoration_types::RED_X,
+            },
+        );
+
+        let data = MapItem::get_saved_data(&test.world, &stack).expect("map data");
+        let Some(Exploration::Searching(_, Some(claim))) = data.lock().exploration else {
+            panic!("expected a pending exploration search with a reservation identity");
+        };
+
+        (stack, claim)
+    });
+
+    test.jobs.cancel_all();
+
+    let search = |claim| {
+        test.world.search_map_structures(
+            &structures,
+            origin,
+            ORIGIN_PLACEMENT_RADIUS,
+            true,
+            Some(claim),
+        )
     };
-    let (a, b) = test.drive(async { tokio::join!(search(), search()) }).await;
-    let targets = [
-        a.expect("first destination search"),
-        b.expect("second destination search"),
-    ];
-    let mut found = targets.into_iter().flatten();
-    let target = found.next().expect("one search should claim the structure");
-    assert_eq!((target.x(), target.z()), (origin.x(), origin.z()));
-    assert!(
-        found.next().is_none(),
-        "a structure can only be claimed once"
-    );
+
+    let (a, b) = test
+        .drive(async { tokio::join!(search(first_claim), search(second_claim)) })
+        .await;
+
+    let (stack, found) = match (a.expect("first search"), b.expect("second search")) {
+        (Some(found), None) => (first, found),
+        (None, Some(found)) => (second, found),
+        _ => panic!("exactly one search should claim the structure"),
+    };
+
+    assert_eq!((found.x(), found.z()), (target.x(), target.z()));
+
+    stack
 }
 
 async fn verify_saved_structure_fast_path(test: &MapWorld, chunk: &ChunkFixture, origin: BlockPos) {

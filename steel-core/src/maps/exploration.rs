@@ -8,7 +8,9 @@
 
 use std::{borrow::Cow, io, slice, sync::Arc};
 
+use smallvec::SmallVec;
 use text_components::{TextComponent, translation::TranslatedMessage};
+use uuid::Uuid;
 
 use steel_registry::{
     data_components::vanilla_components::{CUSTOM_NAME, ITEM_NAME, MAP_DECORATIONS, MAP_ID},
@@ -17,6 +19,7 @@ use steel_registry::{
     structure::StructureRef,
 };
 use steel_utils::{BlockPos, TICKS_PER_SECOND, locks::SyncMutex};
+use steel_worldgen::structure::start::ExplorationClaimId;
 
 use super::{MAP_SIZE, MapItemSavedData, job::MapJob};
 use crate::{
@@ -37,12 +40,15 @@ const GENERATING_NAME_SUFFIX: TextComponent = TextComponent::translated(Translat
 /// Wait before the first retry of a failed search. Doubles with each further failure.
 const INITIAL_RETRY_DELAY_TICKS: u32 = 5 * TICKS_PER_SECOND as u32;
 const MAX_RETRY_DELAY_TICKS: u32 = 5 * 60 * TICKS_PER_SECOND as u32;
+const INLINE_DESTINATION_CAPACITY: usize = 1;
+
+pub(super) type ExplorationDestinations = SmallVec<[StructureRef; INLINE_DESTINATION_CAPACITY]>;
 
 /// What an exploration map leads to, and where to look for it.
 #[derive(Clone)]
 pub struct ExplorationSearch {
     /// Structures the map may lead to.
-    pub destinations: Vec<StructureRef>,
+    pub destinations: ExplorationDestinations,
     /// Position of the loot, where the search starts.
     pub origin: BlockPos,
     /// Search radius in structure placement steps, not blocks.
@@ -66,17 +72,26 @@ pub(super) struct ExplorationTarget {
 /// Progress of an exploration map's search.
 #[derive(Clone)]
 pub(super) enum Exploration {
-    Searching(ExplorationSearch),
+    Searching(ExplorationSearch, Option<ExplorationClaimId>),
     /// The target is chosen, but the map around it is not drawn yet.
     ///
-    /// Saved separately because the search may have claimed the target, and searching again
-    /// would skip it.
+    /// persist the selected target so a resumed job can draw it directly
     Drawing(ExplorationTarget),
     Found {
         target: BlockPos,
         decoration: MapDecorationTypeRef,
     },
     NotFound,
+}
+
+impl Exploration {
+    pub(super) fn searching(search: ExplorationSearch) -> Self {
+        let claim = search
+            .skip_known_structures
+            .then(|| ExplorationClaimId(*Uuid::new_v4().as_bytes()));
+
+        Self::Searching(search, claim)
+    }
 }
 
 pub(crate) struct ExplorationFailureNotice;
@@ -110,9 +125,12 @@ impl MapItemSavedData {
             true,
             world.key.clone(),
         );
-        data.exploration = Some(Exploration::Searching(search));
+
+        data.exploration = Some(Exploration::searching(search));
+
         let id = world.add_map_data(data);
         stack.set(MAP_ID, id);
+
         if let Some(data) = world.get_map_data(id) {
             Self::resume_exploration(&data, world);
         }
@@ -125,7 +143,7 @@ impl MapItemSavedData {
 
     fn spawn_exploration(data: &Arc<SyncMutex<Self>>, world: &Arc<World>, retry_delay_ticks: u32) {
         let exploration = match &data.lock().exploration {
-            Some(exploration @ (Exploration::Searching(_) | Exploration::Drawing(_))) => {
+            Some(exploration @ (Exploration::Searching(..) | Exploration::Drawing(_))) => {
                 exploration.clone()
             }
             Some(Exploration::Found { .. } | Exploration::NotFound) | None => return,
@@ -139,9 +157,10 @@ impl MapItemSavedData {
         let world = Arc::clone(world);
         jobs.spawn(MapJob::new(async move {
             match exploration {
-                Exploration::Searching(search) => {
+                Exploration::Searching(search, claim) => {
                     let origin = search.origin;
-                    if let Err(error) = search.run(&world, &data).await {
+
+                    if let Err(error) = search.run(&world, &data, claim).await {
                         log::error!(
                             "Exploration map search from {origin:?} failed, retrying in {} seconds: {error}",
                             retry_delay_ticks / TICKS_PER_SECOND as u32
@@ -167,7 +186,7 @@ impl MapItemSavedData {
     pub(super) const fn awaits_target(&self) -> bool {
         matches!(
             self.exploration,
-            Some(Exploration::Searching(_) | Exploration::Drawing(_) | Exploration::NotFound)
+            Some(Exploration::Searching(..) | Exploration::Drawing(_) | Exploration::NotFound)
         )
     }
 
@@ -194,7 +213,7 @@ impl MapItemSavedData {
 
     fn track_exploration_viewer(&mut self, player: &Player) -> Option<ExplorationFailureNotice> {
         let failed = match self.exploration {
-            Some(Exploration::Searching(_) | Exploration::Drawing(_)) => false,
+            Some(Exploration::Searching(..) | Exploration::Drawing(_)) => false,
             Some(Exploration::NotFound) => true,
             Some(Exploration::Found { .. }) | None => return None,
         };
@@ -256,7 +275,7 @@ impl MapItemSavedData {
                 *stack = ItemStack::empty();
                 true
             }
-            Some(Exploration::Searching(_) | Exploration::Drawing(_)) => {
+            Some(Exploration::Searching(..) | Exploration::Drawing(_)) => {
                 Self::show_generating_name(stack)
             }
             None => false,
@@ -386,20 +405,24 @@ impl ExplorationSearch {
         self,
         world: &Arc<World>,
         data: &Arc<SyncMutex<MapItemSavedData>>,
+        claim: Option<ExplorationClaimId>,
     ) -> io::Result<()> {
         if self.skip_known_structures {
             world
                 .claim_map_structure_at(&self.destinations, self.origin)
                 .await?;
         }
+
         let target = world
-            .find_nearest_map_structure(
+            .search_map_structures(
                 &self.destinations,
                 self.origin,
                 self.radius,
                 self.skip_known_structures,
+                claim,
             )
             .await?;
+
         let Some(target) = target else {
             MapItemSavedData::finish_without_target(data);
             MapItemSavedData::refresh_origin_container(data, self.origin, world);

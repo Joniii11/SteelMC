@@ -33,18 +33,18 @@ impl CompileModifier for ExplorationMap {
         let destinations = match &self.destination {
             HolderSet::Single(key) if key.starts_with('#') => {
                 let tag = identifier(&key[1..]);
-                quote! { REGISTRY.structures.get_tag(&#tag).ok_or_else(|| crate::loot::OperationError::WorldData(format!("missing exploration-map structure tag {}", #tag)))? }
+                quote! { REGISTRY.structures.get_tag(&#tag).ok_or_else(|| crate::loot::OperationError::WorldData(format!("missing exploration-map structure tag {}", #tag)))?.into() }
             }
             HolderSet::Single(key) => {
                 let key = format_ident!("STRUCTURE_{}", ident(key));
-                quote! { vec![&steel_registry::vanilla_structures::#key] }
+                quote! { smallvec::smallvec![&*steel_registry::vanilla_structures::#key] }
             }
             HolderSet::List(keys) => {
                 let structures = keys.iter().map(|key| {
                     let key = format_ident!("STRUCTURE_{}", ident(key));
-                    quote! { &steel_registry::vanilla_structures::#key }
+                    quote! { &*steel_registry::vanilla_structures::#key }
                 });
-                quote! { vec![#(#structures),*] }
+                quote! { smallvec::smallvec![#(#structures),*] }
             }
         };
         let decoration = ident(self.decoration.as_deref().unwrap_or("minecraft:mansion"));

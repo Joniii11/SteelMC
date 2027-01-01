@@ -3,15 +3,16 @@ use std::io;
 use rustc_hash::FxHashMap;
 
 use steel_utils::{ChunkPos, Identifier};
+use steel_worldgen::structure::start::ExplorationClaimId;
 
 use super::{ChunkStorage, PersistentChunk, PersistentStructureStart};
 use crate::chunk::status::ChunkStatus;
 
-/// Reference counts of valid starts in a chunk whose structure stage is complete.
+/// Reference counts and exploration claims of valid starts in a completed structure stage.
 /// This snapshot does not construct chunk sections, entities, or structure pieces.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ChunkStructureInfo {
-    starts: FxHashMap<Identifier, i32>,
+    starts: FxHashMap<Identifier, (i32, Option<ExplorationClaimId>)>,
 }
 
 impl ChunkStructureInfo {
@@ -33,7 +34,12 @@ impl ChunkStructureInfo {
             starts: structure_starts
                 .iter()
                 .filter(|start| !start.pieces.is_empty())
-                .map(|start| (start.structure.clone(), start.references))
+                .map(|start| {
+                    (
+                        start.structure.clone(),
+                        (start.references, start.exploration_claim),
+                    )
+                })
                 .collect(),
         })
     }
@@ -43,7 +49,15 @@ impl ChunkStructureInfo {
     pub fn contains(&self, structure: &Identifier, require_unreferenced: bool) -> bool {
         self.starts
             .get(structure)
-            .is_some_and(|references| !require_unreferenced || *references == 0)
+            .is_some_and(|(references, _)| !require_unreferenced || *references == 0)
+    }
+
+    /// whether a search can reserve this start or recover its own reservation
+    #[must_use]
+    pub fn can_claim(&self, structure: &Identifier, claim: ExplorationClaimId) -> bool {
+        self.starts
+            .get(structure)
+            .is_some_and(|(references, owner)| *references == 0 || *owner == Some(claim))
     }
 }
 

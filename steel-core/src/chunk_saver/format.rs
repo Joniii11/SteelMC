@@ -38,6 +38,7 @@ use glam::IVec3;
 use wincode::{SchemaRead, SchemaWrite};
 
 use steel_utils::{BoundingBox, Identifier, PackedChunkPos};
+use steel_worldgen::structure::start::ExplorationClaimId;
 
 use crate::chunk::{light::DATA_LAYER_SIZE, status::ChunkStatus};
 
@@ -73,8 +74,9 @@ pub const REGION_MAGIC: [u8; 4] = *b"STLR";
 ///      adopted 512-byte sectors, 8-byte region table entries, and zstd frame checksums.
 ///      Recorded MC `data_version`, moved `structure_starts` to the chunk prefix,
 ///      removed `last_modified` and redundant palette `bits_per_entry`, added homogeneous
-///      light variants with fixed-size light/heightmap arrays, and keyed `PersistentEntity`
-///      base fields into `nbt_data`.
+///      light variants with fixed-size light/heightmap arrays, keyed `PersistentEntity`
+///      base fields into `nbt_data`, and stored the owning exploration search alongside
+///      structure-start claims.
 pub const FORMAT_VERSION: u16 = 27;
 
 /// Number of chunks per region side (32×32 = 1024 chunks per region).
@@ -619,6 +621,8 @@ pub struct PersistentStructureStart {
     pub chunk_z: i32,
     /// Number of chunks referencing this structure start.
     pub references: i32,
+    /// search that claimed this structure as a map destination
+    pub exploration_claim: Option<ExplorationClaimId>,
     /// The pieces composing this structure.
     pub pieces: Vec<PersistentStructurePiece>,
 }
